@@ -49,9 +49,13 @@ struct AgentManifest {
     args: Vec<String>,
 }
 
-fn location() -> Result<PathBuf> {
+pub fn data_path() -> Result<PathBuf> {
     let project = ProjectDirs::from("dev", "DovieW", "Request Help").ok_or("No app data folder")?;
-    let path = project.data_local_dir().to_path_buf();
+    Ok(project.data_local_dir().to_path_buf())
+}
+
+fn location() -> Result<PathBuf> {
+    let path = data_path()?;
     fs::create_dir_all(&path)?;
     #[cfg(unix)]
     {
@@ -65,6 +69,25 @@ fn settings() -> Result<keyring::Entry> {
     Ok(keyring::Entry::new("dev.doview.request-help", "device")?)
 }
 
+pub fn credential_present() -> Result<bool> {
+    match settings()?.get_password() {
+        Ok(_) => Ok(true),
+        Err(keyring::Error::NoEntry) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub fn delete_credential() -> Result<()> {
+    match settings()?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub fn uninstall_pending() -> bool {
+    data_path().is_ok_and(|path| path.join("uninstalling").exists())
+}
+
 fn http() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(12)))
@@ -74,6 +97,9 @@ fn http() -> ureq::Agent {
 }
 
 pub fn enroll(file: &Path) -> Result<()> {
+    if uninstall_pending() {
+        return Err("Uninstall is in progress".into());
+    }
     let profile: Profile = serde_json::from_reader(fs::File::open(file)?.take(8192))?;
     let api = profile.api.trim_end_matches('/');
     let uri = api.parse::<ureq::http::Uri>()?;
@@ -177,6 +203,9 @@ fn download_checked(
 }
 
 pub fn start() -> Result<()> {
+    if uninstall_pending() {
+        return Err("Uninstall is in progress".into());
+    }
     let executable = std::env::current_exe()?;
     let state = load()?.state()?;
     let grant = state.grant.ok_or("No access window is open")?;
@@ -224,6 +253,9 @@ impl Drop for Running {
 }
 
 pub fn supervise() -> Result<()> {
+    if uninstall_pending() {
+        return Ok(());
+    }
     let root = location()?;
     let lock = fs::OpenOptions::new()
         .create(true)
@@ -244,9 +276,12 @@ pub fn supervise() -> Result<()> {
         Instant::now() + Duration::from_secs(grant.expires.saturating_sub(initial.server_time));
     let fingerprint = grant.expires.to_string();
     fs::write(root.join("current-grant"), &fingerprint)?;
-    let stopped = || fs::read_to_string(root.join("stop")).ok().as_deref() == Some(&fingerprint);
+    let stopped = || {
+        root.join("uninstalling").exists()
+            || fs::read_to_string(root.join("stop")).ok().as_deref() == Some(&fingerprint)
+    };
     if stopped() || Instant::now() >= deadline {
-        return Err("This support window has ended".into());
+        return Ok(());
     }
     let base = format!("agent/{}", platform());
     let mut response = client.download(&format!("{base}/manifest.json"))?;
@@ -279,8 +314,14 @@ pub fn supervise() -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&staged_binary, fs::Permissions::from_mode(0o700))?;
     }
-    if stopped() || Instant::now() >= deadline || client.state()?.grant.as_ref() != Some(&grant) {
+    if stopped() || Instant::now() >= deadline {
+        return Ok(());
+    }
+    if client.state()?.grant.as_ref() != Some(&grant) {
         return Err("Access was revoked before MeshAgent started".into());
+    }
+    if stopped() {
+        return Ok(());
     }
     let runtime = root.join("agent-runtime");
     fs::create_dir_all(&runtime)?;

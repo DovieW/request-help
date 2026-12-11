@@ -20,13 +20,24 @@ before importing a setup profile.
   `packaging/windows.nsi` with `APP_BINARY` pointing to the built executable.
   Sign the executable and installer with a trusted Windows signer. The
   installer creates desktop and Start menu shortcuts and enables the login
-  helper. Sign out or close the watcher before uninstalling.
+  helper.
 - **macOS** · Build both Apple Darwin targets with the native toolchain. Use
   `lipo` and install the resulting binary in
   `Request Help.app/Contents/MacOS/request-help`, with the provided Info.plist
   in Contents. Sign with Developer ID, notarize, and staple. The macOS install
   script installs in the user's Applications directory and enables the
   per-user helper at next login.
+
+## About and uninstall
+
+**About** explains each support component and links to the GitHub repository.
+Choose **Uninstall** in the app to review the files and components it found
+before removing them. On Windows, Installed apps opens the same confirmation.
+Uninstall ends local remote access, asks the support server to close the access
+window, stops the notification helper, and removes the installed app, its
+shortcuts, app data, and saved device credential. A separate MeshCentral
+installation uses its own uninstaller. Reinstalling requires a fresh setup
+profile.
 
 ## Release updates
 

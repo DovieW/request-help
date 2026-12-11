@@ -20,13 +20,11 @@ Section
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\RequestHelp" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 Section "Uninstall"
-  SetShellVarContext current
-  Delete "$DESKTOP\Request help from Dovie.lnk"
-  Delete "$SMPROGRAMS\Request help from Dovie.lnk"
-  Delete "$SMSTARTUP\Request help notifications.lnk"
-  Delete /REBOOTOK "$INSTDIR\request-help.exe"
-  Delete /REBOOTOK "$INSTDIR\request-watch.exe"
-  Delete "$INSTDIR\Uninstall.exe"
-  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\RequestHelp"
-  RMDir "$INSTDIR"
+  SetAutoClose true
+  ClearErrors
+  Exec '"$INSTDIR\request-help.exe" --uninstall'
+  IfErrors 0 done
+  MessageBox MB_OK|MB_ICONSTOP "Could not open Request Help to uninstall it. Reinstall Request Help and try again."
+  Abort
+  done:
 SectionEnd
