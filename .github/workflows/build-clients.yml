@@ -1,0 +1,90 @@
+name: Build client test packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install native dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libclang-dev libdbus-1-dev cmake
+      - name: Build Linux x64
+        run: |
+          cargo build --manifest-path desktop/Cargo.toml --release --locked
+          mkdir -p out
+          cp desktop/target/release/request-help desktop/packaging/install-linux.sh out/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: request-help-linux-x64
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build Windows x64
+        shell: pwsh
+        run: |
+          $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+          cargo build --manifest-path desktop/Cargo.toml --release --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = (Resolve-Path desktop/target/release/request-help.exe).Path
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $nsis)) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          & $nsis "/DAPP_BINARY=$exe" desktop/packaging/windows.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path out | Out-Null
+          Copy-Item $exe -Destination out
+          Copy-Item desktop/packaging/Request-Help-Windows-x64.exe -Destination out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: request-help-windows-x64-unsigned
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build macOS universal
+        run: |
+          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          export MACOSX_DEPLOYMENT_TARGET=13.0
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          for arch in aarch64 x86_64; do
+            cargo build --manifest-path desktop/Cargo.toml --target "$arch-apple-darwin" --release --locked
+          done
+          bundle="out/Request Help.app"
+          mkdir -p "$bundle/Contents/MacOS"
+          cp desktop/packaging/Info.plist "$bundle/Contents/"
+          lipo -create desktop/target/{aarch64,x86_64}-apple-darwin/release/request-help -output "$bundle/Contents/MacOS/request-help"
+          codesign --force --sign - "$bundle"
+          codesign --verify --strict "$bundle"
+          ditto -c -k --keepParent "$bundle" out/Request-Help-macOS-universal.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: request-help-macos-universal-unnotarized
+          path: out/Request-Help-macOS-universal.zip
+          if-no-files-found: error
+          retention-days: 7
