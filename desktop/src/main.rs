@@ -1,11 +1,14 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod client;
+mod diagnostics;
 mod uninstall;
 mod updates;
 
 use libui::EventQueueWithData;
-use libui::controls::{Button, Entry, HorizontalBox, Label, MultilineEntry, Spinbox, VerticalBox};
+use libui::controls::{
+    Button, Control, Group, HorizontalBox, Label, MultilineEntry, Spinbox, TabGroup, VerticalBox,
+};
 use libui::prelude::*;
 use serde_json::json;
 use std::cell::{Cell, RefCell};
@@ -21,14 +24,17 @@ enum Action {
     Allow(u16),
     End,
     Update,
-    Uninstall(uninstall::Plan),
+    Uninstall(uninstall::Plan, bool),
 }
 
 struct WorkerOutput {
     ui: UI,
-    status: Label,
+    support: SupportControls,
+    feedback: Label,
+    last_error: Label,
     uninstall_notice: Label,
     confirm: Button,
+    leave_link: Button,
     cancel: Button,
     uninstalling: Rc<Cell<bool>>,
     plan: Rc<RefCell<Option<uninstall::Plan>>>,
@@ -82,38 +88,114 @@ fn action(action: Action) -> client::Result<String> {
     }
 }
 
-fn status() -> String {
-    let Ok(bound) = client::load() else {
-        return "Import the setup profile from Dovie.".into();
+struct SupportStatus {
+    message: String,
+    enrolled: bool,
+    online: bool,
+    ready: bool,
+    active: bool,
+    problem: Option<String>,
+}
+
+fn status() -> SupportStatus {
+    let mut status = SupportStatus {
+        message: "Import the setup profile Dovie gave you.".into(),
+        enrolled: false,
+        online: false,
+        ready: false,
+        active: false,
+        problem: None,
     };
-    let Ok(state) = bound.state() else {
-        return "Support server unavailable. Will retry.".into();
+    let bound = match client::load() {
+        Ok(bound) => bound,
+        Err(error)
+            if matches!(
+                error.downcast_ref::<keyring::Error>(),
+                Some(keyring::Error::NoEntry)
+            ) =>
+        {
+            return status;
+        }
+        Err(error) => {
+            status.message = "Could not read the saved setup profile.".into();
+            status.problem = Some(error.to_string());
+            return status;
+        }
     };
-    if let Some(grant) = state.grant {
+    status.enrolled = true;
+    let state = match bound.state() {
+        Ok(state) => state,
+        Err(error) => {
+            status.message = "Can't reach the support server. Retrying…".into();
+            status.problem = Some(error.to_string());
+            return status;
+        }
+    };
+    status.online = true;
+    status.active = state.grant.is_some();
+    status.ready = state.requests.iter().any(|request| {
+        (request.direction == "incoming" && request.status == "accepted")
+            || (request.direction == "outgoing" && request.status == "pending")
+    });
+    status.message = if let Some(grant) = state.grant {
         let remaining = grant.expires.saturating_sub(state.server_time).div_ceil(60);
         let mode = if grant.mode == "timed" {
-            "Timed access"
+            "Timed"
         } else {
-            "Attended access"
+            "Attended"
         };
-        return format!("{mode} expires in {remaining} min.");
-    }
-    if let Ok(root) = client::data_directory() {
-        if let Ok(message) = std::fs::read_to_string(root.join("agent-error")) {
-            return message;
-        }
-    }
-    if state
-        .requests
-        .iter()
-        .any(|r| r.direction == "outgoing" || r.status == "accepted")
+        format!("{mode} access expires in {remaining} min.")
+    } else if let Ok(message) =
+        client::data_path().and_then(|root| Ok(std::fs::read_to_string(root.join("agent-error"))?))
     {
-        return "Dovie is ready. Click Start remote help when you are ready.".into();
+        message
+    } else if status.ready {
+        "Dovie is ready. Start remote help when you're ready.".into()
+    } else if !state.requests.is_empty() {
+        "Waiting for Dovie to answer.".into()
+    } else {
+        "Remote access is off.".into()
+    };
+    status
+}
+
+struct SupportControls {
+    status: Label,
+    setup: Button,
+    note: MultilineEntry,
+    request: Button,
+    start: Button,
+    stop: Button,
+    hours: Spinbox,
+    allow: Button,
+}
+
+impl SupportControls {
+    fn refresh(&mut self, ui: &mut UI, state: SupportStatus) {
+        self.status.set_text(&state.message);
+        if state.enrolled {
+            self.setup.hide();
+        } else {
+            self.setup.show();
+        }
+        ui.set_enabled(self.note.clone(), state.online);
+        ui.set_enabled(self.request.clone(), state.online);
+        ui.set_enabled(
+            self.start.clone(),
+            state.online && (state.ready || state.active),
+        );
+        self.start.set_text(if state.active {
+            "Start remote help again"
+        } else {
+            "Start remote help"
+        });
+        ui.set_enabled(
+            self.stop.clone(),
+            state.active || (state.enrolled && !state.online),
+        );
+        ui.set_enabled(self.hours.clone(), state.online && !state.active);
+        ui.set_enabled(self.allow.clone(), state.online && !state.active);
     }
-    if !state.requests.is_empty() {
-        return "Waiting for Dovie to answer.".into();
-    }
-    "Ready. Remote access is off.".into()
 }
 
 fn worker(
@@ -121,14 +203,18 @@ fn worker(
     updates: EventQueueWithData<RefCell<WorkerOutput>>,
     check_update: bool,
 ) {
-    if check_update {
-        let _ = crate::updates::check();
+    if check_update && let Err(error) = crate::updates::check() {
+        diagnostics::record("Automatic update check", &error.to_string());
     }
+    let mut last_poll_error = None;
     let mut next = Instant::now();
     loop {
         match actions.recv_timeout(next.saturating_duration_since(Instant::now())) {
-            Ok(Action::Uninstall(plan)) => {
-                let outcome = plan.remove().map_err(|error| error.to_string());
+            Ok(Action::Uninstall(plan, keep_link)) => {
+                let outcome = plan.remove(keep_link).map_err(|error| error.to_string());
+                if let Err(error) = &outcome {
+                    diagnostics::record("Uninstall Request Help", error);
+                }
                 let finished = outcome.is_ok();
                 updates.queue_main(move |output| {
                     let mut output = output.borrow_mut();
@@ -145,8 +231,11 @@ fn worker(
                             output
                                 .uninstall_notice
                                 .set_text(&format!("Uninstall incomplete. {error}"));
-                            *output.plan.borrow_mut() = Some(plan);
                             output.confirm.enable();
+                            if plan.can_leave_link() {
+                                output.leave_link.enable();
+                            }
+                            *output.plan.borrow_mut() = Some(plan);
                             output.cancel.enable();
                             output.uninstalling.set(false);
                         }
@@ -158,14 +247,43 @@ fn worker(
                 next = Instant::now() + Duration::from_secs(15);
             }
             Ok(item) => {
-                let outcome =
-                    action(item).unwrap_or_else(|error| format!("Could not finish: {error}"));
-                updates.queue_main(move |output| output.borrow_mut().status.set_text(&outcome));
-                next = Instant::now() + Duration::from_secs(8);
+                let operation = match &item {
+                    Action::Enroll(_) => "Import setup profile",
+                    Action::Ask(_) => "Send help request",
+                    Action::Start => "Start remote help",
+                    Action::Allow(_) => "Allow timed access",
+                    Action::End => "End remote access",
+                    Action::Update => "Check for updates",
+                    Action::Uninstall(..) => unreachable!(),
+                };
+                match action(item) {
+                    Ok(message) => {
+                        updates.queue_main(move |out| out.borrow_mut().feedback.set_text(&message))
+                    }
+                    Err(error) => {
+                        diagnostics::record(operation, &error.to_string());
+                        updates.queue_main(move |out| {
+                            out.borrow_mut().last_error.set_text(&format!(
+                                "{operation} failed. See Diagnostics for details."
+                            ));
+                        });
+                    }
+                }
+                next = Instant::now();
             }
             Err(mpsc_timeout) if mpsc_timeout == std::sync::mpsc::RecvTimeoutError::Timeout => {
                 let message = status();
-                updates.queue_main(move |output| output.borrow_mut().status.set_text(&message));
+                if message.problem != last_poll_error {
+                    if let Some(error) = &message.problem {
+                        diagnostics::record("Check support status", error);
+                    }
+                    last_poll_error = message.problem.clone();
+                }
+                updates.queue_main(move |output| {
+                    let mut output = output.borrow_mut();
+                    let WorkerOutput { ui, support, .. } = &mut *output;
+                    support.refresh(ui, message);
+                });
                 next = Instant::now() + Duration::from_secs(15);
             }
             Err(_) => break,
@@ -231,6 +349,7 @@ fn main() {
                 if client::uninstall_pending() {
                     return;
                 }
+                diagnostics::record("MeshAgent supervisor", &error.to_string());
                 if let Ok(root) = client::data_path() {
                     let _ = std::fs::write(
                         root.join("agent-error"),
@@ -244,11 +363,15 @@ fn main() {
             return;
         }
         Some("--watch") => {
-            let _ = watch();
+            if let Err(error) = watch() {
+                diagnostics::record("Notification helper", &error.to_string());
+            }
             return;
         }
         Some("--apply-update") => {
-            let _ = updates::apply();
+            if let Err(error) = updates::apply() {
+                diagnostics::record("Apply update", &error.to_string());
+            }
             return;
         }
         _ => {}
@@ -274,9 +397,12 @@ fn main() {
 
     let mut panel = VerticalBox::new();
     panel.set_padded(true);
+    let mut session = VerticalBox::new();
+    session.set_padded(true);
     let label = Label::new("Checking support status…");
-    panel.append(label.clone(), LayoutStrategy::Compact);
-    let mut setup = Button::new("Import setup profile");
+    session.append(label.clone(), LayoutStrategy::Compact);
+
+    let mut setup = Button::new("Import setup profile…");
     let picker = Rc::clone(&window);
     let setup_sender = sender.clone();
     setup.on_clicked(move |_| {
@@ -284,44 +410,77 @@ fn main() {
             send(&setup_sender, Action::Enroll(path));
         }
     });
-    panel.append(setup, LayoutStrategy::Compact);
-    panel.append(
-        Label::new("What do you need help with?"),
-        LayoutStrategy::Compact,
-    );
-    let note = Entry::new();
-    let note_input = note.clone();
-    panel.append(note, LayoutStrategy::Compact);
-    let mut request = Button::new("Request help");
-    let request_sender = sender.clone();
-    request.on_clicked(move |_| send(&request_sender, Action::Ask(note_input.value())));
-    panel.append(request, LayoutStrategy::Compact);
-    let start_sender = sender.clone();
-    let mut start = Button::new("Start remote help");
-    start.on_clicked(move |_| send(&start_sender, Action::Start));
-    panel.append(start, LayoutStrategy::Compact);
+    setup.hide();
+    session.append(setup.clone(), LayoutStrategy::Compact);
 
-    panel.append(
-        Label::new("Allow Dovie to connect without asking for this many hours"),
-        LayoutStrategy::Compact,
-    );
-    let hours = Spinbox::new(1, 720);
-    let input = hours.clone();
-    panel.append(hours, LayoutStrategy::Compact);
-    let mut allow = Button::new("Allow timed access");
-    let allow_sender = sender.clone();
-    allow.on_clicked(move |_| send(&allow_sender, Action::Allow(input.value() as u16)));
-    panel.append(allow, LayoutStrategy::Compact);
+    let mut session_actions = HorizontalBox::new();
+    session_actions.set_padded(true);
+    let mut start = Button::new("Start remote help");
+    let start_sender = sender.clone();
+    start.on_clicked(move |_| send(&start_sender, Action::Start));
+    start.disable();
+    session_actions.append(start.clone(), LayoutStrategy::Compact);
     let mut stop = Button::new("End remote access");
     let stop_sender = sender.clone();
     stop.on_clicked(move |_| send(&stop_sender, Action::End));
-    panel.append(stop, LayoutStrategy::Compact);
-    let mut check = Button::new("Check for updates now");
+    stop.disable();
+    session_actions.append(stop.clone(), LayoutStrategy::Compact);
+    session.append(session_actions, LayoutStrategy::Compact);
+    panel.append(group("Remote access", session), LayoutStrategy::Compact);
+
+    let mut pages = TabGroup::new();
+    let mut request_page = VerticalBox::new();
+    request_page.set_padded(true);
+    request_page.append(
+        Label::new("What do you need help with?"),
+        LayoutStrategy::Compact,
+    );
+    let mut note = MultilineEntry::new();
+    note.disable();
+    request_page.append(note.clone(), LayoutStrategy::Stretchy);
+    let mut request = Button::new("Send help request");
+    let request_sender = sender.clone();
+    let note_input = note.clone();
+    request.on_clicked(move |_| send(&request_sender, Action::Ask(note_input.value())));
+    request.disable();
+    request_page.append(request.clone(), LayoutStrategy::Compact);
+    let request_index = pages.append("Request help", request_page);
+    pages.set_margined(request_index - 1, true);
+
+    let mut timed_page = VerticalBox::new();
+    timed_page.set_padded(true);
+    timed_page.append(
+        Label::new("Dovie can connect without asking during this window."),
+        LayoutStrategy::Compact,
+    );
+    timed_page.append(
+        Label::new("You can end access early from Remote access above."),
+        LayoutStrategy::Compact,
+    );
+    let mut duration = HorizontalBox::new();
+    duration.set_padded(true);
+    duration.append(Label::new("Allow access for"), LayoutStrategy::Compact);
+    let mut hours = Spinbox::new(1, 720);
+    hours.disable();
+    duration.append(hours.clone(), LayoutStrategy::Compact);
+    duration.append(Label::new("hours"), LayoutStrategy::Compact);
+    timed_page.append(duration, LayoutStrategy::Compact);
+    let mut allow = Button::new("Allow timed access");
+    let allow_sender = sender.clone();
+    let input = hours.clone();
+    allow.on_clicked(move |_| send(&allow_sender, Action::Allow(input.value() as u16)));
+    allow.disable();
+    timed_page.append(allow.clone(), LayoutStrategy::Compact);
+    let timed_index = pages.append("Timed access", timed_page);
+    pages.set_margined(timed_index - 1, true);
+
+    let feedback = Label::new("");
+    let mut settings = VerticalBox::new();
+    settings.set_padded(true);
+    let mut check = Button::new("Check for updates");
     let update_sender = sender.clone();
     check.on_clicked(move |_| send(&update_sender, Action::Update));
-    panel.append(check, LayoutStrategy::Compact);
-    let mut tools = HorizontalBox::new();
-    tools.set_padded(true);
+    settings.append(check, LayoutStrategy::Compact);
     let mut about = Button::new("About");
     let mut about_window = details_window(&ui, "About Request Help");
     let (mut details, mut about_panel) = details_panel();
@@ -347,7 +506,7 @@ fn main() {
     about_panel.append(about_buttons, LayoutStrategy::Compact);
     about_window.set_child(about_panel);
     about.on_clicked(move |_| about_window.show());
-    tools.append(about, LayoutStrategy::Compact);
+    settings.append(about, LayoutStrategy::Compact);
 
     let mut uninstall_window = details_window(&ui, "Uninstall Request Help");
     let (mut inventory, mut uninstall_panel) = details_panel();
@@ -355,7 +514,8 @@ fn main() {
     uninstall_panel.append(notice.clone(), LayoutStrategy::Compact);
     let mut buttons = HorizontalBox::new();
     buttons.set_padded(true);
-    let mut confirm = Button::new("Uninstall everything listed");
+    let confirm = Button::new("Uninstall everything");
+    let leave_link = Button::new("Uninstall and leave reinstall link");
     let mut cancel = Button::new("Cancel");
     let plan = Rc::new(RefCell::new(None));
     let close_ui = ui.clone();
@@ -379,38 +539,47 @@ fn main() {
             }
         }
     });
-    let mut cancel_during_work = cancel.clone();
-    let mut progress = notice.clone();
-    let busy = uninstalling.clone();
-    let approved_plan = plan.clone();
-    confirm.on_clicked(move |button| {
-        if busy.get() {
-            return;
-        }
-        let Some(next) = approved_plan.borrow_mut().take() else {
-            return;
-        };
-        match sender.try_send(Action::Uninstall(next)) {
-            Ok(()) => {
-                busy.set(true);
-                button.disable();
-                cancel_during_work.disable();
-                progress.set_text("Ending remote access and removing Request Help…");
+    for (mut choice, keep_link) in [(confirm.clone(), false), (leave_link.clone(), true)] {
+        let mut cancel = cancel.clone();
+        let mut confirm = confirm.clone();
+        let mut leave_link = leave_link.clone();
+        let mut progress = notice.clone();
+        let busy = uninstalling.clone();
+        let approved_plan = plan.clone();
+        let sender = sender.clone();
+        choice.on_clicked(move |_| {
+            if busy.get() {
+                return;
             }
-            Err(TrySendError::Full(Action::Uninstall(next))) => {
-                *approved_plan.borrow_mut() = Some(next);
-                progress.set_text("Request Help is busy. Try again in a moment.");
+            let Some(next) = approved_plan.borrow_mut().take() else {
+                return;
+            };
+            match sender.try_send(Action::Uninstall(next, keep_link)) {
+                Ok(()) => {
+                    busy.set(true);
+                    confirm.disable();
+                    leave_link.disable();
+                    cancel.disable();
+                    progress.set_text("Ending remote access and removing Request Help…");
+                }
+                Err(TrySendError::Full(Action::Uninstall(next, _))) => {
+                    *approved_plan.borrow_mut() = Some(next);
+                    progress.set_text("Request Help is busy. Try again in a moment.");
+                }
+                Err(_) => progress.set_text("Close Request Help and try again."),
             }
-            Err(_) => progress.set_text("Close Request Help and try again."),
-        }
-    });
+        });
+    }
     buttons.append(cancel.clone(), LayoutStrategy::Compact);
     buttons.append(confirm.clone(), LayoutStrategy::Compact);
+    buttons.append(leave_link.clone(), LayoutStrategy::Compact);
     uninstall_panel.append(buttons, LayoutStrategy::Compact);
     uninstall_window.set_child(uninstall_panel);
     let notice_for_worker = notice.clone();
     let plan_for_worker = plan.clone();
     let busy = uninstalling.clone();
+    let mut show_confirm = confirm.clone();
+    let mut show_leave_link = leave_link.clone();
     let mut open_uninstall = move || {
         if busy.get() {
             return;
@@ -418,42 +587,120 @@ fn main() {
         match uninstall::Plan::current() {
             Ok(next) => {
                 inventory.set_value(&next.description());
+                show_confirm.enable();
+                if next.can_leave_link() {
+                    show_leave_link.enable();
+                } else {
+                    show_leave_link.disable();
+                }
                 *plan.borrow_mut() = Some(next);
             }
             Err(error) => {
                 inventory.set_value(&format!("Could not inspect this installation. {error}"));
                 *plan.borrow_mut() = None;
+                show_confirm.disable();
+                show_leave_link.disable();
             }
         }
         notice.set_text("");
         uninstall_window.show();
     };
+    let last_error = Label::new("");
     let output = EventQueueWithData::new(
         &ui,
         RefCell::new(WorkerOutput {
             ui: ui.clone(),
-            status: label,
+            support: SupportControls {
+                status: label,
+                setup,
+                note,
+                request,
+                start,
+                stop,
+                hours,
+                allow,
+            },
+            feedback: feedback.clone(),
+            last_error: last_error.clone(),
             uninstall_notice: notice_for_worker,
             confirm,
+            leave_link,
             cancel,
             uninstalling,
             plan: plan_for_worker,
         }),
     );
     thread::spawn(move || worker(actions, output, !uninstall_only));
-    let mut uninstall = Button::new("Uninstall…");
+    let mut uninstall = Button::new("Uninstall");
     if uninstall_only {
         open_uninstall();
     } else {
         uninstall.on_clicked(move |_| open_uninstall());
     }
-    tools.append(uninstall, LayoutStrategy::Compact);
-    panel.append(tools, LayoutStrategy::Compact);
+    settings.append(uninstall, LayoutStrategy::Compact);
+    let settings_index = pages.append("Settings", settings);
+    pages.set_margined(settings_index - 1, true);
+    panel.append(pages, LayoutStrategy::Stretchy);
+    panel.append(feedback, LayoutStrategy::Compact);
+    panel.append(last_error, LayoutStrategy::Compact);
+    panel.append(diagnostics_button(&ui), LayoutStrategy::Compact);
     window.borrow_mut().set_child(panel);
     if !uninstall_only {
         window.borrow_mut().show();
     }
     ui.main();
+}
+
+fn diagnostics_button(ui: &UI) -> Button {
+    let mut window = details_window(ui, "Request Help diagnostics");
+    let (mut details, mut panel) = details_panel();
+    let mut buttons = HorizontalBox::new();
+    buttons.set_padded(true);
+    let mut save = Button::new("Save error log…");
+    let save_window = window.clone();
+    save.on_clicked(move |_| {
+        if let Some(path) = save_window.save_file() {
+            let result = diagnostics::history().and_then(|log| {
+                std::fs::write(
+                    path,
+                    format!(
+                        "Request Help {} · {}\nTimestamps are Unix seconds (UTC).\n\n{log}",
+                        env!("CARGO_PKG_VERSION"),
+                        std::env::consts::OS
+                    ),
+                )?;
+                Ok(())
+            });
+            if let Err(error) = result {
+                save_window.modal_err("Could not save error log", &error.to_string());
+            }
+        }
+    });
+    buttons.append(save, LayoutStrategy::Compact);
+    let mut close = Button::new("Close");
+    let mut close_window = window.clone();
+    close.on_clicked(move |_| close_window.hide());
+    buttons.append(close, LayoutStrategy::Compact);
+    panel.append(buttons, LayoutStrategy::Compact);
+    window.set_child(panel);
+    let mut open = Button::new("Diagnostics");
+    open.on_clicked(move |_| {
+        let log = match diagnostics::history() {
+            Ok(log) if log.is_empty() => "No errors recorded yet.".to_string(),
+            Ok(log) => log,
+            Err(error) => format!("Could not read the error history. {error}"),
+        };
+        details.set_value(&log);
+        window.show();
+    });
+    open
+}
+
+fn group(title: &str, content: impl Into<Control>) -> Group {
+    let mut group = Group::new(title);
+    group.set_margined(true);
+    group.set_child(content);
+    group
 }
 
 fn details_window(ui: &UI, title: &str) -> Window {

@@ -33,6 +33,8 @@ before importing a setup profile.
 **About** explains each support component and links to the GitHub repository.
 Choose **Uninstall** in the app to review the files and components it found
 before removing them. On Windows, Installed apps opens the same confirmation.
+Choose **Uninstall everything** or **Uninstall and leave reinstall link**.
+The second option leaves a desktop shortcut to GitHub Releases.
 Uninstall ends local remote access, asks the support server to close the access
 window, stops the notification helper, and removes the installed app, its
 shortcuts, app data, and saved device credential. A separate MeshCentral
@@ -74,3 +76,10 @@ a launcher upgrade while MeshAgent runs. Use a locally installed client
 for the whole sequence and measure idle RSS and CPU over repeated short
 sessions. The packaging scripts are source inputs and are not evidence of
 signed packages or live sessions.
+
+## Diagnostics
+
+Use **Diagnostics** to review recent errors. **Save error log** creates a text
+file you can review and share privately with Dovie. Request Help keeps a bounded
+history on this computer, including setup errors, connection failures, and
+agent startup failures. The app does not upload the history automatically.

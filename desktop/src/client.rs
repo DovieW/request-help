@@ -100,9 +100,15 @@ pub fn enroll(file: &Path) -> Result<()> {
     if uninstall_pending() {
         return Err("Uninstall is in progress".into());
     }
-    let profile: Profile = serde_json::from_reader(fs::File::open(file)?.take(8192))?;
+    let input = fs::File::open(file)
+        .map_err(|error| format!("Could not open the setup profile. {error}"))?;
+    let profile: Profile = serde_json::from_reader(input.take(8192)).map_err(|error| {
+        format!("The selected file is not a valid Request Help profile. {error}")
+    })?;
     let api = profile.api.trim_end_matches('/');
-    let uri = api.parse::<ureq::http::Uri>()?;
+    let uri = api
+        .parse::<ureq::http::Uri>()
+        .map_err(|_| "The setup profile has an invalid server address")?;
     if uri.scheme_str() != Some("https")
         || uri.host().is_none()
         || uri.path() != "/"
@@ -124,9 +130,21 @@ pub fn enroll(file: &Path) -> Result<()> {
     }
     let mut response = http()
         .post(format!("{api}/api/device/enroll"))
-        .send_json(json!({"setup": profile.setup}))?;
-    let enrollment: Enrollment = response.body_mut().read_json()?;
-    entry.set_password(&json!({"api": api, "token": enrollment.token}).to_string())?;
+        .send_json(json!({"setup": profile.setup}))
+        .map_err(|error| match error {
+            ureq::Error::StatusCode(401) => "The support server rejected the setup profile. It may have expired or already been used.".to_string(),
+            _ => format!("Enrollment request failed. {error}"),
+        })?;
+    let enrollment: Enrollment = response.body_mut().read_json().map_err(|error| {
+        format!("Could not read the support server’s enrollment response. {error}")
+    })?;
+    entry
+        .set_password(&json!({"api": api, "token": enrollment.token}).to_string())
+        .map_err(|error| {
+            format!(
+                "The server enrolled this computer, but the credential could not be saved. {error}"
+            )
+        })?;
     Ok(())
 }
 

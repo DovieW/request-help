@@ -2,12 +2,13 @@ use crate::client::{self, Result};
 use directories::{BaseDirs, UserDirs};
 use serde_json::json;
 use std::fs::{self, OpenOptions};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
+const RELEASES: &str = "https://github.com/DovieW/request-help/releases";
 pub const GITHUB: &str = "https://github.com/DovieW/request-help";
 pub const APP: &str = "Opens the support interface and checks GitHub for app updates.";
 pub const WATCHER: &str = "Checks for help requests from Dovie after you sign in.";
@@ -39,6 +40,7 @@ pub struct Plan {
     items: Vec<Item>,
     data: PathBuf,
     credential: Option<bool>,
+    reinstall: Option<PathBuf>,
     #[cfg(windows)]
     install_dir: PathBuf,
 }
@@ -112,6 +114,15 @@ impl Plan {
                 install_dir,
             )
         };
+        let reinstall = desktop.as_ref().filter(|path| path.is_dir()).map(|path| {
+            #[cfg(target_os = "linux")]
+            let name = "Reinstall Request Help.desktop";
+            #[cfg(target_os = "macos")]
+            let name = "Reinstall Request Help.webloc";
+            #[cfg(windows)]
+            let name = "Reinstall Request Help.url";
+            path.join(name)
+        });
         if let Some(desktop) = desktop {
             #[cfg(target_os = "linux")]
             let filename = "request-help.desktop";
@@ -143,15 +154,16 @@ impl Plan {
             ],
             data,
             credential: client::credential_present().ok(),
+            reinstall,
             #[cfg(windows)]
             install_dir,
         })
     }
 
     pub fn description(&self) -> String {
-        let mut text = String::from(
-            "Uninstalling ends remote access and removes the items below. You will need a new setup profile to get help again.\n\n",
-        );
+        let mut text =
+            String::from("Both options end remote access and remove the items listed below.\n\n");
+        text.push_str("Uninstall everything removes the app and its files. Uninstall and leave reinstall link does the same and leaves a desktop link to GitHub Releases. Reinstalling needs a new setup profile.\n\n");
         for item in &self.items {
             if item.files.is_empty() {
                 continue;
@@ -173,22 +185,51 @@ impl Plan {
                 "Windows Installed apps entry\nLets Windows list and uninstall Request Help.\n\n",
             );
         }
+        if self.reinstall.as_deref().is_some_and(is_reinstall_link) {
+            text.push_str(
+                "Existing reinstall link\nUninstall everything also removes this desktop link.\n\n",
+            );
+        }
         text.push_str("This removes the MeshAgent downloaded by Request Help. A separately installed MeshCentral agent has its own uninstaller.");
         text
     }
 
-    pub fn remove(&self) -> Result<bool> {
+    pub fn can_leave_link(&self) -> bool {
+        self.reinstall.is_some()
+    }
+
+    pub fn remove(&self, leave_link: bool) -> Result<bool> {
         let data = client::data_directory()?;
         let marker = data.join("uninstalling");
         fs::write(&marker, "")?;
-        let outcome = self.remove_marked();
+        let outcome = self.remove_marked(leave_link);
         if outcome.is_err() {
             let _ = fs::remove_file(&marker);
         }
         outcome
     }
 
-    fn remove_marked(&self) -> Result<bool> {
+    fn remove_marked(&self, leave_link: bool) -> Result<bool> {
+        if leave_link {
+            let link = self
+                .reinstall
+                .as_deref()
+                .ok_or("Could not locate the desktop folder")?;
+            if !is_reinstall_link(link) {
+                let mut file = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(link)
+                    .map_err(|error| {
+                        format!("Could not create the desktop reinstall link: {error}")
+                    })?;
+                if let Err(error) = file.write_all(reinstall_contents().as_bytes()) {
+                    let _ = fs::remove_file(link);
+                    return Err(error.into());
+                }
+            }
+        }
+
         self.stop_legacy_watcher()?;
         let _watcher = wait_for_lock(&self.data.join("watch.lock"))?;
         let _agent = wait_for_lock(&self.data.join("agent.lock"))?;
@@ -197,6 +238,14 @@ impl Plan {
             Err(_) => self.credential == Some(false),
         };
         client::delete_credential()?;
+        if !leave_link
+            && let Some(link) = self
+                .reinstall
+                .as_deref()
+                .filter(|link| is_reinstall_link(link))
+        {
+            remove_path(link, false)?;
+        }
         // Windows holds open lock files until these handles close.
         drop((_watcher, _agent));
 
@@ -304,6 +353,25 @@ impl Plan {
             .spawn()?;
         Ok(())
     }
+}
+
+fn reinstall_contents() -> String {
+    #[cfg(target_os = "linux")]
+    return format!(
+        "[Desktop Entry]\nType=Link\nName=Reinstall Request Help\nURL={RELEASES}\nIcon=web-browser\n"
+    );
+    #[cfg(target_os = "macos")]
+    return format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>URL</key><string>{RELEASES}</string></dict></plist>\n"
+    );
+    #[cfg(windows)]
+    return format!("[InternetShortcut]\r\nURL={RELEASES}\r\n");
+}
+
+fn is_reinstall_link(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.len() < 1024)
+        && fs::read_to_string(path).is_ok_and(|contents| contents == reinstall_contents())
 }
 
 #[cfg(target_os = "macos")]
