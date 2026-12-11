@@ -343,6 +343,20 @@ fn watch() -> client::Result<()> {
 fn main() {
     let uninstall_only = std::env::args().nth(1).as_deref() == Some("--uninstall");
     match std::env::args().nth(1).as_deref() {
+        #[cfg(windows)]
+        Some("--prepare-install") => {
+            let directory = std::env::args_os().nth(2);
+            let status = directory
+                .filter(|path| std::path::Path::new(path).is_absolute())
+                .and_then(|path| {
+                    uninstall::powershell(include_str!("../packaging/prepare-windows-install.ps1"))
+                        .ok()?
+                        .env("REQUEST_HELP_INSTALL_DIR", path)
+                        .status()
+                        .ok()
+                });
+            std::process::exit(status.and_then(|status| status.code()).unwrap_or(1));
+        }
         Some("--supervise") => {
             if let Err(error) = client::supervise() {
                 eprintln!("{error}");

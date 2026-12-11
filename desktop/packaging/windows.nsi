@@ -5,19 +5,50 @@ OutFile "Request-Help-Windows-x64.exe"
 InstallDir "$LOCALAPPDATA\Request Help"
 !include "MUI2.nsh"
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\request-help.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Open Request Help"
+!insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 Section
   SetShellVarContext current
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File /oname=request-help-setup.exe "${APP_BINARY}"
+  StrCpy $0 0
+  IfFileExists "$INSTDIR\request-help.exe" prepareUpgrade
+  IfFileExists "$INSTDIR\request-watch.exe" prepareUpgrade readyToInstall
+  prepareUpgrade:
+    ClearErrors
+    ExecWait '"$PLUGINSDIR\request-help-setup.exe" --prepare-install "$INSTDIR"' $0
+    IfErrors prepareFailed
+    StrCmp $0 0 readyToInstall
+    StrCmp $0 2 readyToInstall
+    prepareFailed:
+    MessageBox MB_OK|MB_ICONSTOP "Request Help couldn't close for the upgrade. Close its window and try the installer again." /SD IDOK
+    SetErrorLevel 1
+    Abort
+  readyToInstall:
   SetOutPath "$INSTDIR"
+  ClearErrors
   File /oname=request-help.exe "${APP_BINARY}"
+  IfErrors installError
   File /oname=request-watch.exe "${APP_BINARY}"
+  IfErrors installError
   CreateShortcut "$DESKTOP\Request help from Dovie.lnk" "$INSTDIR\request-help.exe"
   CreateShortcut "$SMPROGRAMS\Request help from Dovie.lnk" "$INSTDIR\request-help.exe"
   CreateShortcut "$SMSTARTUP\Request help notifications.lnk" "$INSTDIR\request-watch.exe" '--watch "$INSTDIR\request-help.exe"'
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\RequestHelp" "DisplayName" "Request help from Dovie"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\RequestHelp" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  StrCmp $0 2 0 installDone
+  Exec '"$INSTDIR\request-watch.exe" --watch "$INSTDIR\request-help.exe"'
+  Goto installDone
+  installError:
+    MessageBox MB_OK|MB_ICONSTOP "Could not replace the Request Help files. Close the app and try the installer again." /SD IDOK
+    SetErrorLevel 1
+    Abort
+  installDone:
 SectionEnd
 Section "Uninstall"
   SetAutoClose true

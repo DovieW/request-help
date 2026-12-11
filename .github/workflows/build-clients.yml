@@ -52,6 +52,35 @@ jobs:
           New-Item -ItemType Directory -Path out | Out-Null
           Copy-Item $exe -Destination out
           Copy-Item desktop/packaging/Request-Help-Windows-x64.exe -Destination out
+      - name: Verify Windows upgrade closes the old app and restarts the helper
+        shell: pwsh
+        run: |
+          $installer = (Resolve-Path out/Request-Help-Windows-x64.exe).Path
+          $directory = Join-Path $env:RUNNER_TEMP "Request Help upgrade test"
+          $appPath = Join-Path $directory "request-help.exe"
+          $watcherPath = Join-Path $directory "request-watch.exe"
+          $argsForInstall = "/S /D=$directory"
+          $initial = Start-Process -FilePath $installer -ArgumentList $argsForInstall -Wait -PassThru
+          if ($initial.ExitCode -ne 0) { throw "Initial install failed: $($initial.ExitCode)" }
+          $watcher = Start-Process -FilePath $watcherPath -ArgumentList '--watch' -PassThru
+          $app = Start-Process -FilePath $appPath -PassThru
+          try {
+            for ($attempt = 0; $attempt -lt 40; $attempt++) {
+              $app.Refresh()
+              if ($app.HasExited -or $app.MainWindowHandle -ne 0) { break }
+              Start-Sleep -Milliseconds 250
+            }
+            if ($app.HasExited -or $app.MainWindowHandle -eq 0) { throw 'Test app window never opened' }
+            $upgrade = Start-Process -FilePath $installer -ArgumentList $argsForInstall -PassThru
+            if (!$upgrade.WaitForExit(30000)) { throw 'Upgrade installer did not exit' }
+            if ($upgrade.ExitCode -ne 0) { throw "Upgrade failed: $($upgrade.ExitCode)" }
+            if (!$app.HasExited -or !$watcher.HasExited) { throw 'An old process is still running' }
+            if ((Get-FileHash $appPath).Hash -ne (Get-FileHash out/request-help.exe).Hash) { throw 'The upgrade did not install the packaged executable' }
+            $replacement = Get-Process -Name request-watch -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $watcherPath }
+            if (!$replacement) { throw 'The notification helper did not restart' }
+          } finally {
+            Get-Process -Name request-help,request-watch -ErrorAction SilentlyContinue | Where-Object { $_.Path -in @($appPath,$watcherPath) } | Stop-Process -ErrorAction SilentlyContinue
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: request-help-windows-x64-unsigned

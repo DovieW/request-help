@@ -422,7 +422,7 @@ fn remove_path(path: &Path, directory: bool) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn powershell(script: &str) -> Result<Command> {
+pub(crate) fn powershell(script: &str) -> Result<Command> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use std::os::windows::process::CommandExt;
     let executable =
