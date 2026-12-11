@@ -1,0 +1,31 @@
+# Include these blocks in the respective public and private ingress configs.
+# Replace placeholders locally. Do not apply to production without reviewing TCP binds.
+http://support-agent.example.test:13102 {
+	bind 127.0.0.1
+	@agent {
+		path /agent.ashx /meshrelay.ashx
+		header Upgrade websocket
+	}
+	handle @agent {
+		reverse_proxy 127.0.0.1:13105
+	}
+	handle /api/device/* {
+		reverse_proxy 127.0.0.1:13100
+	}
+	handle {
+		respond 404
+	}
+}
+
+support-inbox.example.test {
+	bind 127.0.0.1
+	reverse_proxy 127.0.0.1:13101
+}
+
+support-viewer.example.test {
+	bind 127.0.0.1
+	basic_auth {
+		owner {$SUPPORT_VIEWER_PASSWORD_HASH}
+	}
+	reverse_proxy 127.0.0.1:13104
+}

@@ -1,0 +1,21 @@
+{
+  "settings": {
+    "cert": "support-viewer.example.test",
+    "WANonly": true,
+    "port": 443,
+    "aliasPort": 443,
+    "agentPort": 4443,
+    "agentAliasPort": 443,
+    "agentAliasDNS": "support-agent.example.test",
+    "TLSOffload": "127.0.0.1",
+    "webRTC": false,
+    "noAgentUpdate": true
+  },
+  "domains": {
+    "": {
+      "newAccounts": false,
+      "certUrl": "https://support-agent.example.test",
+      "guestDeviceSharing": {"maxSessionTime": 43200}
+    }
+  }
+}

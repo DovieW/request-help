@@ -1,0 +1,59 @@
+name: request-help
+services:
+  public:
+    build: ..
+    command: public
+    init: true
+    restart: unless-stopped
+    read_only: true
+    ports: ["127.0.0.1:13100:8080"]
+    environment:
+      DATABASE_PATH: /state/support.sqlite
+      AGENT_ASSETS: /agents
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?}
+    volumes:
+      - ./private/state:/state
+      - ./private/agents:/agents:ro
+    networks: [public]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  private:
+    build: ..
+    command: private
+    init: true
+    restart: unless-stopped
+    read_only: true
+    ports: ["127.0.0.1:13101:8080"]
+    environment: &private_environment
+      DATABASE_PATH: /state/support.sqlite
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?}
+      PRIVATE_ORIGIN: ${PRIVATE_ORIGIN:?}
+      OWNER_PASSWORD_FILE: /run/secrets/owner_password
+      SESSION_KEY_FILE: /run/secrets/session_key
+      FEED_TOKEN_FILE: /run/secrets/feed_token
+      MESH_CONTROL_URL: ${MESH_CONTROL_URL:-}
+      MESH_VIEWER_ORIGIN: ${MESH_VIEWER_ORIGIN:-}
+      MESH_USER: ${MESH_USER:-}
+      MESH_PASSWORD_FILE: /run/secrets/mesh_password
+    volumes:
+      - ./private/state:/state
+      - ./private/secrets:/run/secrets:ro
+    networks: [operator]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  maintenance:
+    build: ..
+    command: maintenance
+    init: true
+    restart: unless-stopped
+    read_only: true
+    environment: *private_environment
+    volumes:
+      - ./private/state:/state
+      - ./private/secrets:/run/secrets:ro
+    networks: [operator]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+networks:
+  public:
+  operator:

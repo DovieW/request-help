@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+private/
+*.sqlite*
+*.msh
+*.request-help-profile
+target/
+dist/

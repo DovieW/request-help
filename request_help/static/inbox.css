@@ -1,0 +1,15 @@
+:root{color-scheme:light dark;font:100%/1.5 system-ui,sans-serif}
+body{margin:0}
+main{margin-inline:auto;max-width:46rem;padding:clamp(1rem,4vw,2.5rem)}
+section{margin-block:2rem}
+article{border:1px solid GrayText;border-radius:.65rem;padding:1rem;margin-block:.75rem}
+h1,h2,h3{line-height:1.2;margin-block-start:0}
+p:last-child{margin-block-end:0}
+.note{white-space:pre-wrap;overflow-wrap:anywhere}
+.actions{display:flex;flex-wrap:wrap;gap:.65rem;align-items:start}
+label{display:block;margin-block:.75rem .25rem}
+input,button{font:inherit;min-block-size:3rem;padding-inline:.75rem}
+input{box-sizing:border-box;display:block;inline-size:100%;border:1px solid GrayText;border-radius:.4rem}
+button{cursor:pointer}
+#group+button{margin-block-start:1rem}
+:focus-visible{outline:2px solid Highlight;outline-offset:3px}

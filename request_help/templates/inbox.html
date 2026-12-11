@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Support inbox · Request help from Dovie</title>
+<link rel="stylesheet" href="/static/inbox.css">
+<main>
+  <header><h1>Support inbox</h1></header>
+  <section aria-labelledby="requests">
+    <h2 id="requests">Requests</h2>
+    {% for item in requests %}
+    <article>
+      <h3>{{ item.label }}</h3>
+      {% if item.direction == 'incoming' %}
+      <p class="note">{{ item.note }}</p>
+      {% if item.status == 'pending' %}
+      <div class="actions">
+        {% for verb in ('accept', 'decline') %}
+        <form action="/inbox/requests/{{ item.id }}/{{ verb }}" method="post">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button type="submit">{{ verb|capitalize }}</button>
+        </form>
+        {% endfor %}
+      </div>
+      {% else %}<p>Accepted. Waiting for the person to start remote help.</p>{% endif %}
+      {% else %}<p>Waiting for the person to respond to your connection request.</p>{% endif %}
+    </article>
+    {% else %}<p>No active requests.</p>{% endfor %}
+  </section>
+  <section aria-labelledby="devices">
+    <h2 id="devices">Devices</h2>
+    {% for device in devices %}
+    <article>
+      <h3>{{ device.label }}</h3>
+      {% if device.mode %}
+      <p>{{ 'Timed access' if device.mode == 'timed' else 'Attended access' }} until {{ device.expires|utc }}.</p>
+      {% elif not device.token_hash %}<p>Waiting for setup.</p>{% endif %}
+      <div class="actions">
+        {% for verb, label in (('open','Open remote desktop'),('revoke','End remote access'),('request','Request a connection')) %}
+        {% if (device.mode and verb != 'request') or (device.token_hash and not device.mode and verb == 'request') %}
+        <form action="/inbox/devices/{{ device.id }}/{{ verb }}" method="post">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button type="submit">{{ label }}</button>
+        </form>
+        {% endif %}
+        {% endfor %}
+        <details><summary>Remove device</summary>
+        <form action="/inbox/devices/{{ device.id }}/disable" method="post">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button type="submit">Revoke setup and device access</button>
+        </form></details>
+      </div>
+    </article>
+    {% else %}<p>No devices registered.</p>{% endfor %}
+  </section>
+  <section aria-labelledby="setup">
+    <h2 id="setup">Create a setup profile</h2>
+    <form action="/inbox/profiles" method="post" aria-labelledby="setup">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="label">Device name</label>
+      <input id="label" name="label" maxlength="80" autocomplete="off" required>
+      <label for="group">Dedicated MeshCentral group ID</label>
+      <input id="group" name="group" maxlength="135" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+      <button type="submit">Download private setup profile</button>
+    </form>
+  </section>
+</main>
+</html>
