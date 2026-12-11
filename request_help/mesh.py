@@ -32,7 +32,7 @@ class Mesh:
         try:
             socket = websocket.create_connection(
                 self.control_url, timeout=4, header=self.headers,
-                redirect_limit=0,
+                redirect_limit=0, suppress_origin=True,
             )
             socket.send(json.dumps(dict(fields, action=action, responseid=response_id)))
             deadline = time.monotonic() + 4
