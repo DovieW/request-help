@@ -89,11 +89,16 @@ pub fn uninstall_pending() -> bool {
 }
 
 fn http() -> ureq::Agent {
-    ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(12)))
-        .max_redirects(0)
-        .build()
-        .into()
+        .max_redirects(0);
+    #[cfg(windows)]
+    let config = config.tls_config(
+        ureq::tls::TlsConfig::builder()
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build(),
+    );
+    config.build().into()
 }
 
 pub fn enroll(file: &Path) -> Result<()> {
