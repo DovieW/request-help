@@ -227,6 +227,8 @@ impl Plan {
 
     #[cfg(target_os = "linux")]
     fn stop_legacy_watcher(&self) -> Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+
         // Earlier versions keep a lock but do not check the uninstall marker.
         // Match the exact executable and watch argument, never by process name.
         for entry in fs::read_dir("/proc")?.flatten() {
@@ -238,7 +240,14 @@ impl Plan {
             let Ok(executable) = fs::read_link(path.join("exe")) else {
                 continue;
             };
-            if self.items[0].files.contains(&executable)
+            let bytes = executable.as_os_str().as_bytes();
+            // A pilot watcher can still hold the old binary after an upgrade.
+            let installed_path =
+                std::ffi::OsStr::from_bytes(bytes.strip_suffix(b" (deleted)").unwrap_or(bytes));
+            if self.items[0]
+                .files
+                .iter()
+                .any(|file| file.as_os_str() == installed_path)
                 && fs::read(path.join("cmdline"))
                     .is_ok_and(|args| args.split(|&byte| byte == 0).nth(1) == Some(b"--watch"))
             {
