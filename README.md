@@ -6,7 +6,7 @@ is for the operator and the public service handles only enrolled devices.
 
 ## Run the service locally
 
-Use Python 3.14 in a virtual environment and install `requirements.txt`.
+Use Python 3.13 or later in a virtual environment and install `requirements.txt`.
 `python -m unittest discover -s tests -v` runs the local service checks with a
 fake MeshCentral server. They do not exercise a real agent or relay.
 
@@ -33,7 +33,9 @@ locally. Where possible use a dedicated MeshCentral login token for that account
    `feed_token`, and, when the relay is staged, `mesh_password`. Limit access
    to the owner and the service UID. Set the local Compose environment values.
    The control URL must be the verified private `wss://.../control.ashx` route
-   and the viewer origin its matching private HTTPS origin.
+   and the viewer origin its matching private HTTPS origin. Use a trusted local
+   route to that reverse proxy from the service containers. Set the viewer Basic
+   auth password to the same value as the private inbox's `owner_password`.
 2. Map a new support-agent hostname in the **existing** Cloudflare Tunnel to the
    dedicated HTTP ingress listener. Match only the two agent WebSocket paths and
    device API routes in the example. Never map the support viewer or inbox to
@@ -81,3 +83,9 @@ Persist `next_cursor` after handling the events and poll again for batches of
 Show “A support request arrived” and link to the private inbox. Events don't
 contain request notes, device names, enrollment material, or remote-control
 links.
+
+`deploy/compose.mesh-staging.yaml` is a loopback-only starting point for
+checking the isolated MeshCentral listener. Populate
+`deploy/private/mesh-staging/config.json` with a local copy of the example
+before starting it. Keep the staging instance disconnected from public DNS.
+Review the MeshCentral version and certificate handling before promotion.

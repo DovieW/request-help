@@ -1,0 +1,15 @@
+# Loopback-only test origin. This project has no Cloudflare or tailnet route.
+name: request-help-mesh-staging
+services:
+  mesh:
+    image: ghcr.io/ylianst/meshcentral:1.2.4-slim
+    pull_policy: never
+    working_dir: /opt/meshcentral
+    entrypoint: ["node", "/opt/meshcentral/meshcentral"]
+    init: true
+    restart: unless-stopped
+    ports: ["127.0.0.1:13104:443", "127.0.0.1:13105:4443"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ./private/mesh-staging:/opt/meshcentral/meshcentral-data

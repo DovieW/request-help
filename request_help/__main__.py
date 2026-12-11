@@ -42,7 +42,8 @@ def main():
     mesh = None
     if not public and os.environ.get("MESH_CONTROL_URL"):
         mesh = Mesh(os.environ["MESH_CONTROL_URL"], os.environ["MESH_VIEWER_ORIGIN"],
-                    os.environ["MESH_USER"], secret("MESH_PASSWORD"))
+                    os.environ["MESH_USER"], secret("MESH_PASSWORD"),
+                    settings["owner_password"])
     app = make_app("public" if public else "private", settings, mesh)
     if args.surface == "maintenance":
         while True:

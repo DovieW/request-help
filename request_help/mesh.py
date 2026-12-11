@@ -13,7 +13,7 @@ class MeshError(Exception):
 
 
 class Mesh:
-    def __init__(self, control_url, viewer_origin, username, password):
+    def __init__(self, control_url, viewer_origin, username, password, edge_password=None):
         if urlsplit(control_url).scheme != "wss" or urlsplit(viewer_origin).scheme != "https":
             raise ValueError("MeshCentral endpoints require TLS")
         self.control_url = control_url
@@ -21,13 +21,17 @@ class Mesh:
         self.auth = ",".join(
             base64.b64encode(part.encode()).decode() for part in (username, password)
         )
+        self.headers = {"x-meshauth": self.auth}
+        if edge_password is not None:
+            basic = base64.b64encode(f"owner:{edge_password}".encode()).decode()
+            self.headers["Authorization"] = f"Basic {basic}"
 
     def command(self, action, **fields):
         response_id = uuid.uuid4().hex
         socket = None
         try:
             socket = websocket.create_connection(
-                self.control_url, timeout=4, header={"x-meshauth": self.auth},
+                self.control_url, timeout=4, header=self.headers,
                 redirect_limit=0,
             )
             socket.send(json.dumps(dict(fields, action=action, responseid=response_id)))

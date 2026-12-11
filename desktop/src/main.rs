@@ -3,6 +3,7 @@
 mod client;
 mod updates;
 
+use libui::EventQueueWithData;
 use libui::controls::{Button, Entry, Label, Spinbox, VerticalBox};
 use libui::prelude::*;
 use serde_json::json;
@@ -19,10 +20,6 @@ enum Action {
     Allow(u16),
     End,
     Update,
-}
-
-struct Snapshot {
-    status: String,
 }
 
 fn action(action: Action) -> client::Result<String> {
@@ -104,7 +101,7 @@ fn status() -> String {
     "Ready. Remote access is off.".into()
 }
 
-fn worker(actions: Receiver<Action>, updates: SyncSender<Snapshot>) {
+fn worker(actions: Receiver<Action>, updates: EventQueueWithData<RefCell<Label>>) {
     let _ = crate::updates::check();
     let mut next = Instant::now();
     loop {
@@ -112,11 +109,12 @@ fn worker(actions: Receiver<Action>, updates: SyncSender<Snapshot>) {
             Ok(item) => {
                 let outcome =
                     action(item).unwrap_or_else(|error| format!("Could not finish: {error}"));
-                let _ = updates.try_send(Snapshot { status: outcome });
+                updates.queue_main(move |label| label.borrow_mut().set_text(&outcome));
                 next = Instant::now() + Duration::from_secs(8);
             }
             Err(mpsc_timeout) if mpsc_timeout == std::sync::mpsc::RecvTimeoutError::Timeout => {
-                let _ = updates.try_send(Snapshot { status: status() });
+                let message = status();
+                updates.queue_main(move |label| label.borrow_mut().set_text(&message));
                 next = Instant::now() + Duration::from_secs(15);
             }
             Err(_) => break,
@@ -198,13 +196,13 @@ fn main() {
     )));
     window.borrow_mut().set_margined(true);
     let (sender, actions) = sync_channel(4);
-    let (output, updates) = sync_channel(2);
-    thread::spawn(move || worker(actions, output));
 
     let mut panel = VerticalBox::new();
     panel.set_padded(true);
-    let mut label = Label::new("Checking support status…");
-    panel.append(label.clone(), LayoutStrategy::Compact);
+    let label = Label::new("Checking support status…");
+    let output = EventQueueWithData::new(&ui, RefCell::new(label.clone()));
+    panel.append(label, LayoutStrategy::Compact);
+    thread::spawn(move || worker(actions, output));
     let mut setup = Button::new("Import setup profile");
     let picker = Rc::clone(&window);
     let setup_sender = sender.clone();
@@ -250,11 +248,5 @@ fn main() {
     panel.append(check, LayoutStrategy::Compact);
     window.borrow_mut().set_child(panel);
     window.borrow_mut().show();
-    let mut events = ui.event_loop();
-    events.on_tick(move || {
-        while let Ok(snapshot) = updates.try_recv() {
-            label.set_text(&snapshot.status);
-        }
-    });
-    events.run_delay(200);
+    ui.main();
 }
