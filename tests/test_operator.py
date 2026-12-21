@@ -1,8 +1,8 @@
 """Tests for the private, read-only desktop notification consumer."""
 
 import json
+import sys
 from pathlib import Path
-from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
@@ -60,11 +60,52 @@ class NotificationTests(TestCase):
                 notify_owner.batch(self.origin, "unused", 3)
 
     def test_opens_private_inbox_only_on_user_click(self):
-        with mock.patch("subprocess.run") as action, mock.patch("subprocess.Popen") as browser:
-            action.return_value = CompletedProcess([], 0, stdout="")
+        with (
+            mock.patch.object(notify_owner, "desktop_notification") as action,
+            mock.patch("subprocess.Popen") as browser,
+        ):
+            action.return_value = False
             notify_owner.notify(self.origin, 1)
             browser.assert_not_called()
-            action.return_value = CompletedProcess([], 0, stdout="inbox\n")
+            action.return_value = True
             notify_owner.notify(self.origin, 2)
             self.assertEqual(browser.call_args.args[0], ["xdg-open", self.origin + "/inbox"])
             self.assertNotIn(self.token.read_text(), str(action.call_args))
+
+    def test_passive_fallback_does_not_retry_unsupported_actions(self):
+        with (
+            mock.patch.dict(sys.modules, {"gi": None}),
+            mock.patch("subprocess.run") as command,
+            mock.patch("subprocess.Popen") as browser,
+        ):
+            notify_owner.notify(self.origin, 1)
+            command.assert_called_once()
+            self.assertNotIn("--action", str(command.call_args))
+            self.assertNotIn(self.origin, str(command.call_args))
+            browser.assert_not_called()
+
+    def test_desktop_only_accepts_clicks_on_its_own_notification(self):
+        repository = mock.MagicMock()
+        proxy = repository.Gio.DBusProxy.new_for_bus_sync.return_value
+        loop = repository.GLib.MainLoop.return_value
+        for signal, payload, expected in (
+            ("NotificationClosed", (7, 1), False),
+            ("NotificationClosed", (7, 2), False),
+            ("ActionInvoked", (8, "inbox"), False),
+            ("ActionInvoked", (7, "default"), False),
+            ("ActionInvoked", (7, "inbox"), True),
+        ):
+            with (
+                self.subTest(signal=signal, payload=payload),
+                mock.patch.dict(sys.modules, {"gi": mock.Mock(), "gi.repository": repository}),
+            ):
+                proxy.call_sync.return_value.unpack.side_effect = [(["actions"],), (7,)]
+                event = mock.Mock()
+                event.unpack.return_value = payload
+                loop.run.side_effect = lambda name=signal, args=event: proxy.connect.call_args.args[1](
+                    proxy, "", name, args
+                )
+                self.assertIs(notify_owner.desktop_notification("Test"), expected)
+                args = repository.GLib.Variant.call_args.args[1]
+                self.assertEqual(args[5], ["inbox", "Open support inbox"])
+                self.assertEqual(args[-1], 25000)

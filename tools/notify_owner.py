@@ -71,24 +71,72 @@ def batch(origin, token, after):
     return len(events), cursor
 
 
+def desktop_notification(title):
+    """Return True only for a click on this notification's inbox action."""
+    body = "Review it in your private inbox."
+    try:
+        from gi.repository import Gio, GLib
+    except ImportError:
+        # A passive notification is sufficient on desktops without PyGObject.
+        # Some notify-send versions display a message but return an error when
+        # asked for actions, causing the same notification to repeat.
+        subprocess.run(
+            ["notify-send", "--app-name=Request Help", "--icon=computer", "--expire-time=25000", title, body],
+            timeout=10,
+            check=True,
+        )
+        return False
+    interface = "org.freedesktop.Notifications"
+    loop = GLib.MainLoop()
+    notification_id = None
+    clicked = False
+
+    def received(_proxy, _sender, name, args):
+        nonlocal clicked
+        if name not in ("ActionInvoked", "NotificationClosed"):
+            return
+        values = args.unpack()
+        if len(values) != 2 or values[0] != notification_id:
+            return
+        if name == "ActionInvoked" and values[1] == "inbox":
+            clicked = True
+        loop.quit()
+
+    try:
+        proxy = Gio.DBusProxy.new_for_bus_sync(
+            Gio.BusType.SESSION,
+            Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES,
+            None,
+            interface,
+            "/org/freedesktop/Notifications",
+            interface,
+            None,
+        )
+        flags = Gio.DBusCallFlags.NONE
+        (capabilities,) = proxy.call_sync("GetCapabilities", None, flags, 5000, None).unpack()
+        actions = ["inbox", "Open support inbox"] if "actions" in capabilities else []
+        payload = GLib.Variant(
+            "(susssasa{sv}i)", ("Request Help", 0, "computer", title, body, actions, {}, 25000)
+        )
+        handler = proxy.connect("g-signal", received)
+        timeout = GLib.timeout_source_new(30000)
+        try:
+            (notification_id,) = proxy.call_sync("Notify", payload, flags, 5000, None).unpack()
+            if actions:
+                timeout.set_callback(lambda *_: loop.quit())
+                timeout.attach(loop.get_context())
+                loop.run()
+        finally:
+            timeout.destroy()
+            proxy.disconnect(handler)
+    except GLib.Error as error:
+        raise OSError("Desktop notifications unavailable") from error
+    return clicked
+
+
 def notify(origin, count):
     title = "A support request arrived" if count == 1 else f"{count} support requests arrived"
-    result = subprocess.run(
-        [
-            "notify-send",
-            "--app-name=Request Help",
-            "--icon=computer",
-            "--expire-time=25000",
-            "--action=inbox=Open support inbox",
-            title,
-            "Review it in your private inbox.",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=45,
-        check=True,
-    )
-    if result.stdout.strip() == "inbox":
+    if desktop_notification(title):
         # Only open the local configured origin, never a URL from an event.
         subprocess.Popen(
             ["xdg-open", origin + "/inbox"],

@@ -94,8 +94,10 @@ a connected family computer.
 ## Private desktop alerts
 
 On Kubuntu, [the inbox notifier](tools/notify_owner.py) uses a feed-only
-credential. It opens the configured private inbox only when the user clicks
-the notification. Other clients, including Browser Mods, can poll
+credential. It uses the desktop notification service via PyGObject
+(`python3-gi`) and opens the private inbox only when you choose **Open support
+inbox**. Without PyGObject, it uses a passive `notify-send` alert.
+Other clients, including Browser Mods, can poll
 `GET /api/notifications?after=0` with a bearer feed token. Persist
 `next_cursor` after delivery and continue polling while batches contain 100
 events. A feed token cannot log into the inbox or open a viewer.
