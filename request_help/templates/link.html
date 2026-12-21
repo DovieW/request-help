@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Your private invitation{% endblock %}
+{% block script %}<script src="/static/inbox.js" defer></script>{% endblock %}
+{% block main %}
+<main class="compact">
+  <section class="panel">
+    <p class="eyebrow">Ready to share</p>
+    <h1>Invite {{ label }}</h1>
+    <p>Send this link directly to the person you’re helping. It works once and expires <time data-stamp="{{ expires }}">{{ expires|utc }}</time>.</p>
+    <label for="link">Private Windows invitation</label>
+    <input type="text" id="link" autocomplete="off" value="{{ url }}" readonly>
+    <div class="actions">
+      <button type="button" class="primary" id="copy">Copy invitation link</button>
+      <a href="/inbox">Back to inbox</a>
+    </div>
+    <p role="status" id="copied"></p>
+    <p class="muted">This is the only time the link will be shown. You can cancel an unused invitation in the inbox.</p>
+    <form action="/inbox/devices/{{ device_id }}/disable" method="post">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="danger">Cancel invitation</button>
+    </form>
+  </section>
+</main>
+{% endblock %}

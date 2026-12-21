@@ -9,7 +9,8 @@ http://support-agent.example.test:13102 {
 	handle @agent {
 		reverse_proxy 127.0.0.1:13105
 	}
-	handle /api/device/* {
+	@public path /invite /static/inbox.css /static/invite.js /api/invite/download /api/device/*
+	handle @public {
 		reverse_proxy 127.0.0.1:13100
 	}
 	handle {
@@ -27,5 +28,12 @@ support-viewer.example.test {
 	basic_auth {
 		owner {$SUPPORT_VIEWER_PASSWORD_HASH}
 	}
-	reverse_proxy 127.0.0.1:13104
+	reverse_proxy https://127.0.0.1:13104 {
+		transport http {
+			tls_server_name support-viewer.example.test
+			tls_trust_pool file {
+				pem_file /etc/caddy/support-ca.pem
+			}
+		}
+	}
 }

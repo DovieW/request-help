@@ -1,6 +1,5 @@
 use crate::client::{self, Result};
 use directories::{BaseDirs, UserDirs};
-use serde_json::json;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -10,9 +9,9 @@ use std::time::{Duration, Instant};
 
 const RELEASES: &str = "https://github.com/DovieW/request-help/releases";
 pub const GITHUB: &str = "https://github.com/DovieW/request-help";
-pub const APP: &str = "Opens the support interface and checks GitHub for app updates.";
+pub const APP: &str = "Lets you request help, approve access and end a session.";
 pub const WATCHER: &str = "Checks for help requests from Dovie after you sign in.";
-pub const AGENT: &str = "Carries screen sharing and control during an approved access window.";
+pub const AGENT: &str = "Runs during approved help, with a separate prompt for file management.";
 pub const CREDENTIAL: &str = "Identifies this computer to the support service.";
 pub const SHORTCUTS: &str = "Open Request Help from your desktop or app menu.";
 pub const DATA: &str = "Stores support status, temporary agent downloads, and app updates.";
@@ -163,7 +162,7 @@ impl Plan {
     pub fn description(&self) -> String {
         let mut text =
             String::from("Both options end remote access and remove the items listed below.\n\n");
-        text.push_str("Uninstall everything removes the app and its files. Uninstall and leave reinstall link does the same and leaves a desktop link to GitHub Releases. Reinstalling needs a new setup profile.\n\n");
+        text.push_str("Uninstall everything removes the app and its files. Uninstall and leave reinstall link does the same and leaves a desktop link to GitHub Releases. Reinstalling needs a new invitation or setup profile.\n\n");
         for item in &self.items {
             if item.files.is_empty() {
                 continue;
@@ -234,7 +233,7 @@ impl Plan {
         let _watcher = wait_for_lock(&self.data.join("watch.lock"))?;
         let _agent = wait_for_lock(&self.data.join("agent.lock"))?;
         let revoked = match client::load() {
-            Ok(bound) => bound.send("end", json!({})).is_ok(),
+            Ok(bound) => bound.unpair().is_ok(),
             Err(_) => self.credential == Some(false),
         };
         client::delete_credential()?;
@@ -394,10 +393,10 @@ fn wait_for_lock(path: &Path) -> Result<fs::File> {
     loop {
         match fs2::FileExt::try_lock_exclusive(&file) {
             Ok(()) => return Ok(file),
-            Err(error) if error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
+            Err(error) if client::contended(&error) && Instant::now() < deadline => {
                 thread::sleep(Duration::from_millis(200));
             }
-            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+            Err(error) if client::contended(&error) => {
                 return Err(
                     "A Request Help background process is still running. Close it and retry."
                         .into(),

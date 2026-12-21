@@ -3,6 +3,10 @@ __pycache__/
 .venv/
 .env
 private/
+*.local.yaml
+*.local.yml
+*.exe
+.playwright-cli/
 *.sqlite*
 *.msh
 *.request-help-profile

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Get help with your computer{% endblock %}
+{% block script %}<script src="/static/invite.js" defer></script>{% endblock %}
+{% block main %}
+<main class="compact">
+  <section class="panel invite">
+    <p class="eyebrow">Private invitation</p>
+    <h1>Get help from Dovie</h1>
+    <p class="lead">You decide when Dovie can see and control your screen. You can stop at any time.</p>
+    <button class="primary wide" id="download" type="button" disabled>
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>
+      </svg>
+      Download for Windows
+    </button>
+    <p class="muted center">Windows 64-bit · Unsigned family app · No installation needed</p>
+    <p role="status" id="result"></p>
+    <noscript>Open this link in a browser with JavaScript enabled to download the app.</noscript>
+    <ol class="steps">
+      <li><strong>Open Request-Help.exe</strong>Find it in your browser’s downloads.</li>
+      <li><strong>Start one-time help</strong>Approve Dovie’s screen request when it appears. File management needs separate approval.</li>
+      <li><strong>End remote access</strong>Use the stop button in Request Help when you’re finished.</li>
+    </ol>
+  </section>
+  <aside class="note-box">
+    <strong>Only continue if you were expecting this from Dovie.</strong>
+    If Windows blocks this download, stop and contact Dovie. Keep your security settings on.
+    <details id="integrity" hidden><summary>Verify this download</summary><p>SHA-256</p><code id="digest"></code></details>
+  </aside>
+</main>
+{% endblock %}

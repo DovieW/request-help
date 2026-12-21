@@ -1,68 +1,141 @@
-<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Support inbox · Request help from Dovie</title>
-<link rel="stylesheet" href="/static/inbox.css">
-<main>
-  <header><h1>Support inbox</h1></header>
-  <section aria-labelledby="requests">
-    <h2 id="requests">Requests</h2>
-    {% for item in requests %}
-    <article>
-      <h3>{{ item.label }}</h3>
-      {% if item.direction == 'incoming' %}
-      <p class="note">{{ item.note }}</p>
-      {% if item.status == 'pending' %}
-      <div class="actions">
-        {% for verb in ('accept', 'decline') %}
-        <form action="/inbox/requests/{{ item.id }}/{{ verb }}" method="post">
+{% extends "base.html" %}
+{% block title %}Support inbox{% endblock %}
+{% block script %}<script src="/static/inbox.js" defer></script>{% endblock %}
+{% block extra %}<span class="refresh" role="status" id="refresh">Private inbox</span>{% endblock %}
+{% macro action(path, label, style='') -%}
+<form action="/inbox/{{ path }}" method="post"{% if path.endswith(('/open', '/open-files')) %} target="_blank" rel="noopener"{% endif %}>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="{{ style }}">{{ label }}</button>
+</form>
+{%- endmacro %}
+{% macro stamp(value) -%}<time data-stamp="{{ value }}">{{ value|utc }}</time>{%- endmacro %}
+{% block main %}
+<main class="inbox">
+  <h1>Support inbox</h1>
+  <div class="columns">
+    <div id="work">
+      <section aria-labelledby="requests">
+        <h2 tabindex="-1" id="requests">Requests <span class="count">{{ requests|length }}</span></h2>
+        {% for item in requests %}
+        <article class="panel">
+          <h3>{{ item.label }}</h3>
+          <p class="muted">Request #{{ item.id }} · Expires {{ stamp(item.expires) }}</p>
+          {% if item.direction == 'incoming' %}
+            <p class="note">{{ item.note }}</p>
+            {% if item.status == 'pending' %}
+            <div class="actions">
+              {{ action('requests/' ~ item.id ~ '/accept', 'Accept request', 'primary') }}
+              {{ action('requests/' ~ item.id ~ '/decline', 'Decline') }}
+            </div>
+            {% else %}
+            <p>Accepted. Waiting for the person to start help.</p>
+            {{ action('requests/' ~ item.id ~ '/cancel', 'Withdraw acceptance') }}
+            {% endif %}
+          {% else %}
+            <p>Waiting for the person to answer your request.</p>
+            {{ action('requests/' ~ item.id ~ '/cancel', 'Cancel request') }}
+          {% endif %}
+        </article>
+        {% else %}<p class="empty">No requests waiting.</p>{% endfor %}
+      </section>
+      <section aria-labelledby="computers">
+        <h2 tabindex="-1" id="computers">Computers <span class="count">{{ devices|length }}</span></h2>
+        {% for d in devices %}
+        {% set path = 'devices/' ~ d.id ~ '/' %}
+        <article class="panel" data-device="{{ d.id }}">
+          <div class="row">
+            <h3 tabindex="-1">{{ d.label }}</h3>
+            {% if d.mode %}<span class="badge">{{ d.mode|capitalize }}</span>
+            {% elif d.token_hash %}<span class="muted">{{ 'Recently online' if d.last_contact and now - d.last_contact < 75 else 'Idle' }}</span>
+            {% endif %}
+          </div>
+          {% if d.mode %}
+          <p class="strong">{{ 'Checking connection…' if d.last_check and now - d.last_check > 20 else {
+              'starting':'Starting the support app…', 'ready':'Ready to connect',
+              'opening':'Viewer opened · Waiting for connection', 'connected':'Desktop connected',
+              'disconnected':'Desktop disconnected', 'offline':'Agent offline · Check the app',
+              'mismatch':'Device identity changed · Pair again'
+            }.get(d.desktop, 'Checking connection…') }}</p>
+          <p class="muted">Access ends {{ stamp(d.expires) }}</p>
+          <div class="actions">
+            {% if d.desktop in ('opening', 'connected') %}
+              {{ action(path ~ 'disconnect', 'Disconnect viewer') }}
+            {% elif d.desktop in ('ready', 'disconnected') and d.files in ('off', 'connected') %}
+              {{ action(path ~ 'open', 'Open remote desktop', 'primary') }}
+            {% endif %}
+            {{ action(path ~ 'revoke', 'End all access', 'danger') }}
+          </div>
+          {% if d.managed %}
+          <section class="files">
+            <h4>File management</h4>
+            {% if d.files == 'off' %}
+              <p class="muted">Desktop control pauses while the person decides whether you can browse and change accessible files.</p>
+              {{ action(path ~ 'request-files', 'Request file access') }}
+            {% else %}
+              <p>{{ {'pausing':'Pausing desktop control','requested':'Waiting for approval','approved':'Approved','opening':'Waiting for file connection','connected':'Files connected'}.get(d.files,'Checking…') }} · Until {{ stamp(d.files_until) }}</p>
+              <div class="actions">
+                {% if d.files == 'approved' %}{{ action(path ~ 'open-files', 'Open Files', 'primary') }}{% endif %}
+                {{ action(path ~ 'stop-files', 'Cancel file request' if d.files in ('pausing','requested') else 'End file access') }}
+              </div>
+            {% endif %}
+          </section>
+          {% endif %}
+          {% elif d.rotate %}
+            <p class="muted">Ending access and preparing the next session…</p>
+          {% elif not d.token_hash %}
+            <p class="muted">{{ 'Waiting for setup' if d.setup_expires > now else 'Invitation expired' }} · {{ stamp(d.setup_expires) }}</p>
+            {{ action(path ~ 'disable', 'Cancel invitation' if d.managed else 'Remove setup', 'danger') }}
+          {% elif requests|selectattr('device', 'equalto', d.id)|first %}
+            <p class="muted">See the open request for this computer.</p>
+          {% else %}
+            <div class="actions">{{ action(path ~ 'request', 'Request a connection') }}</div>
+          {% endif %}
+          {% if d.token_hash and not d.temporary %}
+          <details><summary>Remove computer</summary>
+            <p>Ends all access and requires a new invitation for future help.</p>
+            {{ action(path ~ 'disable', 'Remove and revoke access', 'danger') }}
+          </details>
+          {% endif %}
+        </article>
+        {% else %}<p class="empty">Create a private invitation to get started.</p>{% endfor %}
+      </section>
+    </div>
+    <aside>
+      {% if can_invite %}
+      <section class="panel">
+        <h2>Invite someone</h2>
+        <p>One private link for Windows. Expires in 30 minutes.</p>
+        <form action="/inbox/invitations" method="post" id="invite">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button type="submit">{{ verb|capitalize }}</button>
+          <label for="name">Computer name</label>
+          <input id="name" name="label" maxlength="80" autocomplete="off" required>
+          <button class="primary wide">Create invitation</button>
         </form>
-        {% endfor %}
-      </div>
-      {% else %}<p>Accepted. Waiting for the person to start remote help.</p>{% endif %}
-      {% else %}<p>Waiting for the person to respond to your connection request.</p>{% endif %}
-    </article>
-    {% else %}<p>No active requests.</p>{% endfor %}
-  </section>
-  <section aria-labelledby="devices">
-    <h2 id="devices">Devices</h2>
-    {% for device in devices %}
-    <article>
-      <h3>{{ device.label }}</h3>
-      {% if device.mode %}
-      <p>{{ 'Timed access' if device.mode == 'timed' else 'Attended access' }} until {{ device.expires|utc }}.</p>
-      {% elif not device.token_hash %}<p>Waiting for setup.</p>{% endif %}
-      <div class="actions">
-        {% for verb, label in (('open','Open remote desktop'),('revoke','End remote access'),('request','Request a connection')) %}
-        {% if (device.mode and verb != 'request') or (device.token_hash and not device.mode and verb == 'request') %}
-        <form action="/inbox/devices/{{ device.id }}/{{ verb }}" method="post">
+      </section>
+      {% endif %}
+      <details class="panel">
+        <summary>Advanced setup profile</summary>
+        <form action="/inbox/profiles" method="post">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button type="submit">{{ label }}</button>
+          <label for="label">Computer name</label>
+          <input id="label" name="label" maxlength="80" autocomplete="off" required>
+          <label for="group">Dedicated MeshCentral group ID</label>
+          <input id="group" name="group" maxlength="135" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+          <button>Download setup profile</button>
         </form>
-        {% endif %}
-        {% endfor %}
-        <details><summary>Remove device</summary>
-        <form action="/inbox/devices/{{ device.id }}/disable" method="post">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button type="submit">Revoke setup and device access</button>
-        </form></details>
-      </div>
-    </article>
-    {% else %}<p>No devices registered.</p>{% endfor %}
-  </section>
-  <section aria-labelledby="setup">
-    <h2 id="setup">Create a setup profile</h2>
-    <form action="/inbox/profiles" method="post" aria-labelledby="setup">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label for="label">Device name</label>
-      <input id="label" name="label" maxlength="80" autocomplete="off" required>
-      <label for="group">Dedicated MeshCentral group ID</label>
-      <input id="group" name="group" maxlength="135" autocomplete="off" autocapitalize="none" spellcheck="false" required>
-      <button type="submit">Download private setup profile</button>
-    </form>
-  </section>
+      </details>
+      <section id="history" aria-labelledby="activity">
+        <h2 id="activity">Recent activity</h2>
+        <ol class="timeline">
+        {% for entry in activity %}
+          <li><strong>{{ entry.label or 'Past session' }}</strong>
+            <div>{{ entry.event|replace('_', ' ')|capitalize }}{% if entry.request_id %} · #{{ entry.request_id }}{% endif %}</div>
+            {{ stamp(entry.created) }}
+          </li>
+        {% else %}<li class="muted">No activity in the last seven days.</li>{% endfor %}
+        </ol>
+      </section>
+    </aside>
+  </div>
 </main>
-</html>
+{% endblock %}

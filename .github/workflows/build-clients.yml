@@ -15,7 +15,16 @@ jobs:
         with:
           persist-credentials: false
       - name: Install native dependencies
-        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libclang-dev libdbus-1-dev cmake
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libclang-dev libdbus-1-dev cmake python3-venv
+      - name: Test service and notification helper
+        run: |
+          python3 -m venv "$RUNNER_TEMP/help-tests"
+          "$RUNNER_TEMP/help-tests/bin/pip" install -r requirements.txt
+          "$RUNNER_TEMP/help-tests/bin/python" -W error::ResourceWarning -m unittest discover -s tests -v
+      - name: Check the native client
+        run: |
+          cargo fmt --manifest-path desktop/Cargo.toml --check
+          cargo test --manifest-path desktop/Cargo.toml --locked
       - name: Build Linux x64
         run: |
           cargo build --manifest-path desktop/Cargo.toml --release --locked
@@ -39,6 +48,8 @@ jobs:
         shell: pwsh
         run: |
           $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+          cargo test --manifest-path desktop/Cargo.toml --locked --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --manifest-path desktop/Cargo.toml --release --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = (Resolve-Path desktop/target/release/request-help.exe).Path
@@ -52,6 +63,9 @@ jobs:
           New-Item -ItemType Directory -Path out | Out-Null
           Copy-Item $exe -Destination out
           Copy-Item desktop/packaging/Request-Help-Windows-x64.exe -Destination out
+      - name: Verify a personalized download opens the consent window
+        shell: pwsh
+        run: ./desktop/packaging/test-windows-invitation.ps1 -Client ./out/request-help.exe
       - name: Verify Windows upgrade closes the old app and restarts the helper
         shell: pwsh
         run: |
@@ -97,10 +111,12 @@ jobs:
           persist-credentials: false
       - name: Build macOS universal
         run: |
-          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
-          export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          export SDKROOT LIBCLANG_PATH
           export MACOSX_DEPLOYMENT_TARGET=13.0
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo test --manifest-path desktop/Cargo.toml --locked --release
           for arch in aarch64 x86_64; do
             cargo build --manifest-path desktop/Cargo.toml --target "$arch-apple-darwin" --release --locked
           done

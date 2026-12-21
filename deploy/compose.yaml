@@ -7,13 +7,23 @@ services:
     restart: unless-stopped
     read_only: true
     ports: ["127.0.0.1:13100:8080"]
+    # Waitress spools large download responses while the root filesystem is read-only.
+    tmpfs: ["/tmp:size=128m,mode=1777,noexec,nosuid,nodev"]
+    healthcheck: &api_check
+      test: ["CMD", "python", "-m", "request_help", "check"]
+      interval: 30s
+      timeout: 7s
+      retries: 3
+      start_period: 20s
     environment:
       DATABASE_PATH: /state/support.sqlite
       AGENT_ASSETS: /agents
+      CLIENT_RELEASE: /release
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?}
     volumes:
       - ./private/state:/state
       - ./private/agents:/agents:ro
+      - ./private/release:/release:ro
     networks: [public]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -24,6 +34,7 @@ services:
     restart: unless-stopped
     read_only: true
     ports: ["127.0.0.1:13101:8080"]
+    healthcheck: *api_check
     environment: &private_environment
       DATABASE_PATH: /state/support.sqlite
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?}
@@ -35,9 +46,17 @@ services:
       MESH_VIEWER_ORIGIN: ${MESH_VIEWER_ORIGIN:-}
       MESH_USER: ${MESH_USER:-}
       MESH_PASSWORD_FILE: /run/secrets/mesh_password
-    volumes:
+      MESH_BASIC: ${MESH_BASIC:-0}
+      AGENT_ASSETS: /agents
+      CLIENT_RELEASE: /release
+      PROVISION_USER: ${PROVISION_USER:-}
+      PROVISION_PASSWORD_FILE: /run/secrets/provision_password
+      MESH_SERVER_ID_FILE: /run/secrets/mesh_server_id
+    volumes: &private_volumes
       - ./private/state:/state
       - ./private/secrets:/run/secrets:ro
+      - ./private/agents:/agents
+      - ./private/release:/release:ro
     networks: [operator]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -47,10 +66,11 @@ services:
     init: true
     restart: unless-stopped
     read_only: true
-    environment: *private_environment
-    volumes:
-      - ./private/state:/state
-      - ./private/secrets:/run/secrets:ro
+    healthcheck: *api_check
+    environment:
+      <<: *private_environment
+      MAINTENANCE: "1"
+    volumes: *private_volumes
     networks: [operator]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

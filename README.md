@@ -1,91 +1,110 @@
-# Request help from Dovie
+# Request Help from Dovie
 
-A private remote-support workflow using native desktop controls and the official
-MeshCentral agent. Opening or submitting a request connects no agent. The inbox
-is for the operator and the public service handles only enrolled devices.
+A native family support app with a private operator inbox. **Pilot software.**
+Windows x64 is the first invitation target. Check the [acceptance checklist](docs/acceptance.md)
+with a willing tester before sharing it with family. The Windows builds are
+unsigned. There is no unattended agent service or automatic unsigned updater.
 
-## Run the service locally
+## One-time help
 
-Use Python 3.13 or later in a virtual environment and install `requirements.txt`.
-`python -m unittest discover -s tests -v` runs the local service checks with a
-fake MeshCentral server. They do not exercise a real agent or relay.
+1. In the private inbox, enter a computer name and choose **Create invitation**.
+   Share the link directly with the person expecting help. It expires in 30 minutes.
+2. They select **Download for Windows** and open **Request-Help.exe**. The
+   download is specific to their invitation. There is no profile to import.
+   If Windows or a filter blocks the app, stop and contact Dovie.
+3. They choose **Start one-time help**. This consumes the invitation and starts
+   an attended window of up to 30 minutes. In the inbox, wait for **Ready to
+   connect**, then choose **Open remote desktop**. They must also approve the
+   MeshCentral screen prompt.
+4. To use the separate Files view, choose **Request file access**. Desktop
+   control pauses. The person can decline or allow file management and confirm
+   the MeshCentral Files prompt. This allows browsing, copying, editing and
+   deleting files accessible to that Windows account. Approval lasts at most
+   30 minutes and ends with the current grant. You can reconnect the desktop
+   once the Files session is connected.
+5. They can close the one-time app or select **End remote access**. You can
+   also end all access in the inbox. A disconnected viewer leaves the approved
+   window open until someone ends it or it expires.
 
-`deploy/compose.yaml` runs three containers. The device API and owner inbox
-listen on separate NAS loopback ports. The maintenance container retries
-remote revocation and prunes old request text and notification events. The
-request database is shared by the three containers. Back it up using SQLite's
-backup facility. Never copy an open SQLite database as a raw file.
+Screen control itself lets the operator interact with programs and files on
+the screen. Close private documents first. Separate Files approval governs
+MeshCentral's file manager. It cannot restrict what is visible in desktop apps.
 
-## Stage the network
+## Repeat help
 
-Review `deploy/Caddyfile.example` and `deploy/meshcentral.example.json` before
-applying any live changes. Test an isolated support-only MeshCentral instance.
-Configure its main HTTP listener and its HTTP agent-only listener to be
-reachable by the local proxies only. Set `TLSOffload` to the actual trusted
-proxy address on the new instance. Preserve the existing instance and the
-existing device enrollment. Avoid an always-on administrator session in this
-support instance. Create a separate MeshCentral bridge account with desktop and
-guest-share rights for the support groups only. Store its control login secret
-locally. Where possible use a dedicated MeshCentral login token for that account.
+Installation is optional. While the desktop is idle, the person can select
+**Install for future requests**. This installs the app in their Windows account,
+stores the pairing in the OS credential store and enables a login helper.
+The helper can show an incoming request or an acceptance from Dovie. If
+Request Help is already open on Windows, it draws attention to the taskbar
+button. Only an approved access window starts MeshAgent.
 
-1. Create `deploy/private/{state,agents,secrets}` owned by container UID 10001.
-   Store random secrets in files named `owner_password`, `session_key`,
-   `feed_token`, and, when the relay is staged, `mesh_password`. Limit access
-   to the owner and the service UID. Set the local Compose environment values.
-   The control URL must be the verified private `wss://.../control.ashx` route
-   and the viewer origin its matching private HTTPS origin. Use a trusted local
-   route to that reverse proxy from the service containers. Set the viewer Basic
-   auth password to the same value as the private inbox's `owner_password`.
-2. Map a new support-agent hostname in the **existing** Cloudflare Tunnel to the
-   dedicated HTTP ingress listener. Match only the two agent WebSocket paths and
-   device API routes in the example. Never map the support viewer or inbox to
-   that public hostname. Rate-limit new enrollment attempts at the edge.
-3. Publish the inbox and authenticated support viewer only on the owner
-   tailnet route. Restrict the private routes with tailnet grants and enable
-   Basic auth for the viewer. The public agent must validate the edge
-   certificate and MeshCentral identity on 443. Test the actual handshakes and
-   relay hostnames. Disable direct WebRTC.
-4. To roll back, remove the new public hostname and private routes, revoke
-   active support shares and stop the isolated instance. Leave the existing
-   MeshCentral deployment and Cloudflare rules in place.
+| How a session begins | What the person controls |
+| --- | --- |
+| They send a note | Dovie accepts or declines. The person can cancel their request up to the moment they start help, including after acceptance. |
+| Dovie requests a connection | They can decline or start attended support. Dovie can cancel in the inbox. Requests expire in 30 minutes. |
+| They explicitly enable timed access | For 1–720 hours Dovie can reconnect to their desktop without another desktop prompt. File management still requires fresh approval. |
 
-## Set up a device
+Closing the installed window ends attended help. Timed help continues until
+ended or expired while the account is signed in and connected. Use **End
+remote access** to stop it early. A restart or lost connection can end it
+sooner. Uninstalling removes local pairing and asks the server to revoke
+access. Remove the computer from the inbox if the server could not be reached.
 
-Create one isolated MeshCentral group for each computer. Sign in to the inbox
-as `owner` and generate a setup profile for that group. It expires after
-24 hours or first use. The profile contains a device ID used to locate its
-agent artifacts. Before sharing it privately, stage official MeshCentral
-binaries and the corresponding private MSH file using `tools/stage_agent.py`.
-Never commit or publicly release profiles, group IDs, enrolled binaries, or
-MSH files. Check that the exact official binary can run in the foreground
-without installing a system service and can show consent in the user's
-desktop environment. Stage artifacts only for verified combinations.
+## How it fits together
 
-Import the profile in the native window. Credentials are stored in the OS
-credential store. To receive incoming requests while the main window is
-closed, configure the per-user login helper described in
-[desktop/README.md](desktop/README.md). The app starts the agent only after
-the user chooses attended help or enables a timed window. Remote control
-uses a desktop-only MeshCentral share. The installed version must be tested
-for denial, expiry, and active disconnection on revocation before use.
+- The public service serves the invitation, personalized download and device API.
+  The invitation secret is carried in a URL fragment and sent by POST. It is
+  also in the downloaded executable until the link is claimed or expires.
+  Keep both private. The service stores only hashes of invitations and device tokens.
+- The inbox and viewer are separate authenticated HTTPS sites on the private
+  network. The viewer opens in a new tab. The server issues a scoped, expiring
+  MeshCentral guest share for one device. An existing Access-protected
+  MeshCentral deployment can stay independent.
+- Each invitation has a dedicated MeshCentral group. On later sessions the app
+  uses fresh groups and fresh agent working directories. The broker checks for
+  one online node and pins its identity. Maintenance observes real connections,
+  retries revocations and retires temporary assets. The original profile-based
+  mode remains available for manually staged devices.
+- The Windows client checks the service origin, agent hash and settings before
+  launch. A Windows job ties the agent to its supervisor. Local stop is checked
+  independently of network polling. The unsigned executable's checksum catches
+  damaged downloads. It does not authenticate the publisher.
 
-## Browser Mods integration
+See [service deployment](deploy/README.md), [native builds](desktop/README.md)
+and [acceptance and rollback](docs/acceptance.md).
 
-From a client on the tailnet, poll `GET /api/notifications?after=0` with
-`Authorization: Bearer <feed credential>`. Use the private inbox origin.
-Persist `next_cursor` after handling the events and poll again for batches of
-100. The credential cannot open the inbox or act for a device.
+## Local verification
+
+Use Python 3.13 with a virtual environment, stable Rust and the
+[native build prerequisites](desktop/README.md).
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m unittest discover -s tests -v
+cargo test --locked --manifest-path desktop/Cargo.toml
+```
+
+The Python suite uses temporary storage, inert executables and simulated
+MeshCentral replies. Rust tests cover the invitation footer, settings, consent
+state, request expiry and window lifetime. These checks are safe to run without
+a connected family computer.
+
+## Private desktop alerts
+
+On Kubuntu, [the inbox notifier](tools/notify_owner.py) uses a feed-only
+credential. It opens the configured private inbox only when the user clicks
+the notification. Other clients, including Browser Mods, can poll
+`GET /api/notifications?after=0` with a bearer feed token. Persist
+`next_cursor` after delivery and continue polling while batches contain 100
+events. A feed token cannot log into the inbox or open a viewer.
 
 ```json
 {"events":[{"id":42,"type":"support.requested","inbox_path":"/inbox"}],"next_cursor":42}
 ```
 
-Show “A support request arrived” and link to the private inbox. Events don't
-contain request notes, device names, enrollment material, or remote-control
-links.
-
-`deploy/compose.mesh-staging.yaml` is a loopback-only starting point for
-checking the isolated MeshCentral listener. Populate
-`deploy/private/mesh-staging/config.json` with a local copy of the example
-before starting it. Keep the staging instance disconnected from public DNS.
-Review the MeshCentral version and certificate handling before promotion.
+Request notes are pruned one day after their expiry. Activity and notification
+events expire after seven days. Event payloads omit notes, labels, credentials
+and viewer links. Separate MeshCentral logs and private backups have their own
+retention policies.

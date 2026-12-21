@@ -54,7 +54,9 @@ fn platform() -> String {
 
 pub fn check() -> Result<String> {
     let Some(public_key) = option_env!("REQUEST_HELP_UPDATE_KEY") else {
-        return Ok("This development build has no release update key.".into());
+        return Ok(
+            "Ask Dovie for the latest installer. This family build uses manual updates.".into(),
+        );
     };
     let raw = fetch(&format!("{RELEASE}/latest/download/latest.json"), 65536)?;
     let signature = fetch(&format!("{RELEASE}/latest/download/latest.json.sig"), 256)?;
