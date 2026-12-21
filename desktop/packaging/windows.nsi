@@ -21,11 +21,20 @@ Section
   prepareUpgrade:
     ClearErrors
     ExecWait '"$PLUGINSDIR\request-help-setup.exe" --prepare-install "$INSTDIR"' $0
-    IfErrors prepareFailed
+    IfErrors helperFailed
     StrCmp $0 0 readyToInstall
     StrCmp $0 2 readyToInstall
-    prepareFailed:
-    MessageBox MB_OK|MB_ICONSTOP "Request Help couldn't close for the upgrade. Close its window and try the installer again." /SD IDOK
+    StrCmp $0 3 appStillOpen
+    StrCmp $0 4 watcherStillRunning
+    helperFailed:
+    MessageBox MB_RETRYCANCEL|MB_ICONSTOP "Setup could not run the Request Help upgrade helper. Click Retry to try again." /SD IDCANCEL IDRETRY prepareUpgrade
+    Goto upgradeCancelled
+    appStillOpen:
+    MessageBox MB_RETRYCANCEL|MB_ICONSTOP "Request Help is still running. Close its open windows, including Diagnostics, then click Retry." /SD IDCANCEL IDRETRY prepareUpgrade
+    Goto upgradeCancelled
+    watcherStillRunning:
+    MessageBox MB_RETRYCANCEL|MB_ICONSTOP "Setup could not stop the Request Help notification helper. Click Retry to try again." /SD IDCANCEL IDRETRY prepareUpgrade
+    upgradeCancelled:
     SetErrorLevel 1
     Abort
   readyToInstall:

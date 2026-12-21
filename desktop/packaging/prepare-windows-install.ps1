@@ -8,6 +8,7 @@ function Find-InstalledProcess($name, $path) {
 }
 
 $restartWatcher = $false
+$failureCode = 4
 try {
     foreach ($watcher in (Find-InstalledProcess 'request-watch' $watcherPath)) {
         $restartWatcher = $true
@@ -15,19 +16,27 @@ try {
         if (!$watcher.WaitForExit(5000)) { throw 'Notification helper is still running.' }
     }
 
+    $failureCode = 3
     foreach ($app in (Find-InstalledProcess 'request-help' $appPath)) {
-        if ($app.HasExited) { continue }
-        if (!$app.CloseMainWindow()) {
-            if ($app.HasExited) { continue }
-            throw 'Request Help could not close its window.'
+        $deadline = [System.Diagnostics.Stopwatch]::StartNew()
+        $lastWindow = [IntPtr]::Zero
+        while (!$app.HasExited -and $deadline.ElapsedMilliseconds -lt 10000) {
+            $app.Refresh()
+            if ($app.HasExited) { break }
+            # Windows may report a secondary window, such as Diagnostics, first.
+            $window = $app.MainWindowHandle
+            if ($window -ne [IntPtr]::Zero -and $window -ne $lastWindow) {
+                if ($app.CloseMainWindow()) { $lastWindow = $window }
+            }
+            if ($app.WaitForExit(250)) { break }
         }
-        if (!$app.WaitForExit(10000)) { throw 'Request Help is still running.' }
+        if (!$app.HasExited) { throw 'Request Help is still running.' }
     }
 } catch {
     if ($restartWatcher -and !(Find-InstalledProcess 'request-watch' $watcherPath)) {
         Start-Process -FilePath $watcherPath -ArgumentList ('--watch "' + $appPath + '"')
     }
-    exit 1
+    exit $failureCode
 }
 
 if ($restartWatcher) { exit 2 }
