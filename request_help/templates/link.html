@@ -6,19 +6,30 @@
   <section class="panel">
     <p class="eyebrow">Ready to share</p>
     <h1>Invite {{ label }}</h1>
-    <p>Send this link directly to the person you’re helping. It works once and expires <time data-stamp="{{ expires }}">{{ expires|utc }}</time>.</p>
-    <label for="link">Private Windows invitation</label>
-    <input type="text" id="link" autocomplete="off" value="{{ url }}" readonly>
+    <p>Share either option privately. This invitation expires <time data-stamp="{{ expires }}">{{ expires|utc }}</time> or when help starts.</p>
+    <div class="share-option">
+      <h2>Reading from a phone?</h2>
+      <p>On the Windows PC, go to <strong id="address">{{ address.removeprefix('https://') }}</strong> and enter this code.</p>
+      <label for="code">One-time download code</label>
+      <input class="invite-code" type="text" id="code" autocomplete="off" value="{{ code }}" readonly>
+      <button type="button" class="primary" data-copy="code">Copy address and code</button>
+      <p role="status"></p>
+    </div>
+    <div class="share-option">
+      <h2>Already on the PC?</h2>
+      <label for="link">Direct invitation link</label>
+      <input type="text" id="link" autocomplete="off" value="{{ address }}#{{ ticket }}" readonly>
+      <button type="button" id="copy" data-copy="link">Copy invitation link</button>
+      <p role="status"></p>
+    </div>
+    <p class="muted">The code and link are only shown here. If a download is interrupted, the link still works until help starts or the invitation expires.</p>
     <div class="actions">
-      <button type="button" class="primary" id="copy">Copy invitation link</button>
+      <form action="/inbox/devices/{{ device_id }}/disable" method="post">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="danger">Cancel invitation</button>
+      </form>
       <a href="/inbox">Back to inbox</a>
     </div>
-    <p role="status" id="copied"></p>
-    <p class="muted">This is the only time the link will be shown. You can cancel an unused invitation in the inbox.</p>
-    <form action="/inbox/devices/{{ device_id }}/disable" method="post">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="danger">Cancel invitation</button>
-    </form>
   </section>
 </main>
 {% endblock %}

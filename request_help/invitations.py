@@ -19,10 +19,32 @@ logger = logging.getLogger(__name__)
 # command line, MeshCentral identity, or reusable device credential.
 MAGIC = b"REQUEST-HELP-INVITE:1\n"
 TICKET = re.compile(r"[A-Za-z0-9_-]{43}\Z")
+# Avoid 0/O and 1/I/L when reading from a phone.
+CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 GROUP = re.compile(r"mesh//[a-zA-Z0-9@$_-]{32,128}\Z")
 PLATFORM = "windows-x86_64"
 # Remote control + guest shares. Explicitly deny terminal, AMT, registry and software.
 BRIDGE_RIGHTS = 8 | 524288 | 512 | 2048 | 4194304 | 8388608
+
+
+def code_hash(value):
+    if not isinstance(value, str) or len(value) > 32 or not value.isascii():
+        return None
+    code = value.replace("-", "").replace(" ", "").upper()
+    if len(code) != 8 or any(c not in CODE_ALPHABET for c in code):
+        return None
+    return hashlib.sha256(b"invite-code:" + code.encode("ascii")).hexdigest()
+
+
+def issue_code(db, device):
+    for _ in range(5):
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(8))
+        if db.execute(
+            "INSERT INTO invite_codes(device,code_hash) VALUES (?,?) ON CONFLICT(code_hash) DO NOTHING",
+            (device, code_hash(code)),
+        ).rowcount:
+            return code[:4] + "-" + code[4:]
+    raise RuntimeError("Could not allocate a unique invitation code")
 
 
 def file_hash(path):

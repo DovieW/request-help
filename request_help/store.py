@@ -20,6 +20,12 @@ CREATE TABLE IF NOT EXISTS devices (
   asset_key TEXT,
   last_contact INTEGER
 );
+CREATE TABLE IF NOT EXISTS invite_codes (
+  device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  code_hash TEXT UNIQUE,
+  ticket_hash TEXT UNIQUE,
+  CHECK ((code_hash IS NULL) != (ticket_hash IS NULL))
+);
 CREATE TABLE IF NOT EXISTS requests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   device TEXT NOT NULL REFERENCES devices(id),

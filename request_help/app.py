@@ -20,7 +20,7 @@ from flask import (
     session,
 )
 
-from .invitations import GROUP, TICKET, artifact, maintain_groups, personalize
+from .invitations import GROUP, TICKET, artifact, code_hash, issue_code, maintain_groups, personalize
 from .mesh import MeshError
 from .sessions import SessionProblem, flush_revocations, observe, open_share
 from .store import Store, record, revoke, stop_files
@@ -197,19 +197,24 @@ def make_app(surface, settings, mesh=None, clock=time.time):
         attempts = defaultdict(deque)
         attempt_lock = threading.Lock()
 
-        def throttle():
+        def throttle(*, code=False):
             # This process is reachable only through the narrowly routed tunnel.
             # A global bound also covers missing or untrusted proxy metadata.
             ip = request.headers.get("CF-Connecting-IP", request.remote_addr or "local")[:64]
             stamp = now()
+            limits = (("total", 240), ("ip:" + ip, 20))
+            if code:
+                limits = (("code-total", 60), ("code-ip:" + ip, 5))
             with attempt_lock:
-                for key, maximum in (("total", 240), ("ip:" + ip, 20)):
+                for key, maximum in limits:
                     history = attempts[key]
                     while history and history[0] <= stamp - 60:
                         history.popleft()
                     if len(history) >= maximum:
                         abort(429, "Please wait a minute and try again.")
-                    history.append(stamp)
+                # An already limited source must not exhaust everyone else's budget.
+                for key, _ in limits:
+                    attempts[key].append(stamp)
                 if len(attempts) > 512:
                     for k in list(attempts):
                         if not attempts[k] or attempts[k][-1] <= stamp - 60:
@@ -221,16 +226,29 @@ def make_app(surface, settings, mesh=None, clock=time.time):
             except (OSError, KeyError, TypeError, ValueError):
                 abort(503, "This version is unavailable. Ask Dovie to check the download.")
 
-        def invitation(db, ticket):
+        pending = "setup_hash IS NOT NULL AND setup_expires>:now AND disabled=0 AND managed=1 AND temporary=1"
+
+        def invitation(db, ticket, *, claim=False):
             if not isinstance(ticket, str) or not TICKET.fullmatch(ticket):
                 abort(410, "This invitation is invalid. Ask Dovie for a new link.")
+            match = "setup_hash=:hash"
+            if claim:
+                match += " OR id=(SELECT device FROM invite_codes WHERE ticket_hash=:hash)"
             row = db.execute(
-                "SELECT id FROM devices WHERE setup_hash=? AND setup_expires>? "
-                "AND disabled=0 AND managed=1 AND temporary=1",
-                (digest(ticket), now()),
+                f"SELECT id FROM devices WHERE ({match}) AND {pending}",
+                {"hash": digest(ticket), "now": now()},
             ).fetchone()
             if not row:
                 abort(410, "This invitation has expired, was cancelled, or has already been used.")
+            return row["id"]
+
+        def code_device(db, hashed):
+            row = db.execute(
+                f"SELECT id FROM devices JOIN invite_codes ON device=id WHERE code_hash=:hash AND {pending}",
+                {"hash": hashed, "now": now()},
+            ).fetchone()
+            if not row:
+                abort(410, "Check the code or ask Dovie for a new invitation.")
             return row["id"]
 
         @app.get("/invite")
@@ -239,15 +257,34 @@ def make_app(surface, settings, mesh=None, clock=time.time):
 
         @app.post("/api/invite/download")
         def download():
-            throttle()
-            ticket = body().get("ticket")
+            data = body()
+            by_code = "code" in data
+            throttle(code=by_code)
             with store.transaction(write=False) as db:
-                invitation(db, ticket)
+                if set(data) == {"code"}:
+                    hashed = code_hash(data["code"])
+                    device_id = code_device(db, hashed)
+                    ticket = secrets.token_urlsafe(32)
+                elif set(data) == {"ticket"}:
+                    ticket = data["ticket"]
+                    invitation(db, ticket)
+                else:
+                    abort(400, "Provide either a code or a full invitation.")
             path = package("request-help.exe")
             try:
                 binary = personalize(path, ticket)
             except (ValueError, OSError):
                 abort(503, "This download is unavailable. Ask Dovie for a new link.")
+            if by_code:
+                # Exchange the code once, only after the package is ready. Recheck
+                # under the write lock in case another download, claim or cancellation won.
+                with store.transaction() as db:
+                    if code_device(db, hashed) != device_id:
+                        abort(410, "Ask Dovie for a new invitation.")
+                    db.execute(
+                        "UPDATE invite_codes SET code_hash=NULL,ticket_hash=? WHERE device=?",
+                        (digest(ticket), device_id),
+                    )
             return (
                 binary,
                 200,
@@ -266,7 +303,8 @@ def make_app(surface, settings, mesh=None, clock=time.time):
                 abort(400, "Approve attended help on this computer first.")
             token = secrets.token_urlsafe(32)
             with store.transaction() as db:
-                device_id = invitation(db, data.get("ticket"))
+                device_id = invitation(db, data.get("ticket"), claim=True)
+                db.execute("DELETE FROM invite_codes WHERE device=?", (device_id,))
                 db.execute(
                     "UPDATE devices SET setup_hash=NULL, token_hash=?,last_contact=? WHERE id=?",
                     (digest(token), now(), device_id),
@@ -626,6 +664,7 @@ def make_app(surface, settings, mesh=None, clock=time.time):
                     "VALUES (?,?,?,?,?,1,1)",
                     (device_id, label, group, digest(ticket), expires),
                 )
+                code = issue_code(db, device_id)
                 record(db, device_id, "invited", now())
         except BaseException:
             provisioner.remove(device_id, group)
@@ -636,7 +675,9 @@ def make_app(surface, settings, mesh=None, clock=time.time):
             expires=expires,
             device_id=device_id,
             csrf=session["csrf"],
-            url=settings["public_origin"] + "/invite#" + ticket,
+            address=settings["public_origin"] + "/invite",
+            ticket=ticket,
+            code=code,
         ), 201
 
     @app.post("/inbox/profiles")
@@ -712,6 +753,7 @@ def make_app(surface, settings, mesh=None, clock=time.time):
                     (device_id,),
                 )
                 if action == "disable":
+                    db.execute("DELETE FROM invite_codes WHERE device=?", (device_id,))
                     db.execute(
                         "UPDATE devices SET disabled=1, token_hash=NULL, setup_hash=NULL WHERE id=?",
                         (device_id,),

@@ -11,7 +11,7 @@ the owner inbox and viewer, reachable only over the operator's tailnet.
 | Route | Destination | Access |
 | --- | --- | --- |
 | `/invite`, `/static/inbox.css`, `/static/invite.js` | Loopback 13100 | Public invitation shell |
-| `/api/invite/download` | Loopback 13100 | POST with a valid invitation |
+| `/api/invite/download` | Loopback 13100 | JSON POST with either a one-time code or a full invitation ticket |
 | `/api/device/` operations | Loopback 13100 | One-time claim or setup, then a device bearer token |
 | `/agent.ashx`, `/meshrelay.ashx` | Loopback 13105 | MeshCentral agent and relay WebSockets |
 | Inbox, forms and event feed | Loopback 13101 | Private HTTPS with owner Basic auth or the feed-only token |
@@ -24,6 +24,13 @@ public paths to 404. Keep the viewer, inbox, health, control and account pages
 off the public hostname. The public Flask process has no MeshCentral
 credentials and mounts releases and agent files read-only. Both Flask
 surfaces share the SQLite database, so isolate and maintain the entire host.
+
+Keep request bodies and invitation responses out of access logs and caches.
+For code downloads the service allows five attempts per IP and 60 total per
+minute per process. Full links, claims and enrollment share a separate limit
+of 20 per IP and 240 total. These counters reset on restart. Verify the edge
+rate limits before rollout. The tunnel must supply a trusted `CF-Connecting-IP`
+and prevent direct access to the origin.
 
 1. Pull the reviewed image pinned in [the MeshCentral Compose file](compose.mesh-staging.yaml).
    It uses `pull_policy: never` to avoid an unreviewed image change. Populate

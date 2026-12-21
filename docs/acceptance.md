@@ -7,7 +7,7 @@ and viewer. Do not send a real family invitation for an unattended test.
 
 Record UTC time, client version, test network, result, request ID where
 applicable, and the observed stop time. Keep notes, device credentials,
-invitation tokens, personalized executables and viewer URLs out of reports.
+invitation codes, tokens, personalized executables and viewer URLs out of reports.
 
 ## Before inviting someone
 
@@ -33,9 +33,10 @@ invitation tokens, personalized executables and viewer URLs out of reports.
 
 | Exercise | Expected outcome |
 | --- | --- |
-| Download a fresh invitation and close the app | The native consent window opens first. No enrollment, viewer, installed service or login entry is created. |
+| Read the address and code from a phone | Type the address ending in `/invite` on Windows. Correct a typo and submit with Enter. Lowercase and omitted dashes work. No sign-in is needed. A second download with this code fails. |
+| Open the full link for the same invitation | Download without entering a code. Both copies open the native consent window first. Closing creates no enrollment, viewer, installed service or login entry. |
 | Cancel or expire an unused invitation | Both new downloads and the earlier downloaded copy refuse to start help. |
-| Start one-time help | The link is consumed once. The inbox shows the agent becoming ready. Opening the viewer asks for local consent. |
+| Start one-time help | The other copy can no longer start help. The code and link both stop working. The inbox shows the agent becoming ready. Opening the viewer asks for local consent. |
 | Decline the screen prompt | No desktop content or input reaches the operator. Disconnect the pending viewer or wait two minutes for cleanup. |
 | Approve the screen prompt | Confirm Dovie's name, the visible indicator, screen rendering, mouse and keyboard using a harmless test window. |
 | Request Files during screen control | Desktop control pauses. Declining or ignoring the request grants no Files access. Repeat under explicit timed access. |

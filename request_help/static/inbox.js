@@ -7,18 +7,26 @@ function showTimes(root) {
   }
 }
 showTimes(document);
-document.getElementById("copy")?.addEventListener("click", async () => {
-  const link = document.getElementById("link");
-  const feedback = document.getElementById("copied");
-  try {
-    await navigator.clipboard.writeText(link.value);
-    feedback.textContent = "Link copied.";
-  } catch {
-    link.focus();
-    link.select();
-    feedback.textContent = "The link is selected. Use your device’s Copy command.";
-  }
-});
+for (const button of document.querySelectorAll("[data-copy]")) {
+  button.addEventListener("click", async () => {
+    const field = document.getElementById(button.dataset.copy);
+    const code = field.id === "code";
+    const address = document.getElementById("address").textContent;
+    const text = code ? `On your Windows PC, go to ${address} and enter ${field.value}` : field.value;
+    const feedback = button.nextElementSibling;
+    for (const message of document.querySelectorAll(".share-option [role=status]")) message.textContent = "";
+    try {
+      await navigator.clipboard.writeText(text);
+      feedback.textContent = code ? "Address and code copied." : "Link copied.";
+    } catch {
+      field.focus();
+      field.select();
+      feedback.textContent = code
+        ? `Copy the selected code and share it with the address ${address}.`
+        : "The link is selected. Use your device’s Copy command.";
+    }
+  });
+}
 const statusLine = document.getElementById("refresh");
 let busy = false;
 

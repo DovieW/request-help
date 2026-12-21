@@ -1,24 +1,48 @@
 "use strict";
 const button = document.getElementById("download");
+const form = document.getElementById("download-form");
+const code = document.getElementById("code");
 const result = document.getElementById("result");
 const ticket = location.hash.slice(1);
-if (/^[A-Za-z0-9_-]{43}$/.test(ticket)) {
-  button.disabled = false;
-} else {
-  result.textContent = "This link is incomplete. Ask Dovie to send the full invitation.";
+const direct = /^[A-Za-z0-9_-]{43}$/.test(ticket);
+if (!direct) {
+  document.getElementById("code-field").hidden = false;
+  code.disabled = false;
+  if (ticket) result.textContent = "This link is incomplete. Enter your code or ask Dovie for the full link.";
 }
-button.addEventListener("click", async () => {
+// Opening another invitation in the same tab may only change the fragment.
+addEventListener("hashchange", () => location.reload());
+function codeError(message) {
+  result.textContent = message;
+  code.setAttribute("aria-invalid", "true");
+  code.setAttribute("aria-describedby", "code-hint result");
+  code.focus();
+}
+code.addEventListener("input", () => {
+  code.setAttribute("aria-invalid", "false");
+  code.setAttribute("aria-describedby", "code-hint");
+  result.textContent = "";
+});
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (button.disabled) return;
+  const value = code.value.replace(/[ -]/g, "");
+  if (!direct && !/^[A-HJ-KM-NP-Z2-9]{8}$/i.test(value)) {
+    codeError("Check all 8 characters. Codes never use 0, 1, I, L or O.");
+    return;
+  }
   button.disabled = true;
+  code.readOnly = true;
   result.textContent = "Preparing your download…";
   try {
-    const response = await fetch("/api/invite/download", {
-      method: "POST", cache: "no-store", credentials: "omit",
-      headers: {"Content-Type": "application/json"}, body: JSON.stringify({ticket})
+    const response = await fetch(form.action, {
+      method: "POST", cache: "no-store", credentials: "omit", redirect: "error",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify(direct ? {ticket} : {code: value})
     });
     if (!response.ok) {
       const problem = await response.json();
-      result.textContent = problem.error || "Download unavailable. Contact Dovie.";
-      button.disabled = response.status === 410;
+      if (!direct && response.status === 410) codeError(problem.error);
+      else result.textContent = problem.error || "Download unavailable. Contact Dovie.";
       return;
     }
     const file = await response.blob();
@@ -34,9 +58,17 @@ button.addEventListener("click", async () => {
     document.getElementById("digest").textContent = expected;
     document.getElementById("integrity").hidden = false;
     result.textContent = "Open Request-Help.exe in your downloads to continue.";
-    button.disabled = false;
+    if (!direct) {
+      code.value = "";
+      form.hidden = true;
+    }
   } catch {
-    result.textContent = "We couldn’t verify the download. Try again or contact Dovie.";
+    result.textContent = direct
+      ? "We couldn’t verify the download. Try again or contact Dovie."
+      : "We couldn’t verify the download. If your code no longer works, ask Dovie for a new invitation.";
+  } finally {
     button.disabled = false;
+    code.readOnly = false;
   }
 });
+button.disabled = false;

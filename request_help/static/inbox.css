@@ -65,7 +65,14 @@ button:disabled { cursor: wait; opacity: .65 }
 .primary, .button { background: var(--accent); color: var(--paper); border-color: var(--accent) }
 .danger { color: var(--bad); border-color: currentColor }
 .wide { width: 100% }
-.invite .primary { min-height: 3.6rem; font-size: 1.12rem; margin-top: 1.65rem }
+.share-option { border-block-start: 1px solid var(--rule); padding-top: 1rem }
+.share-option > :not(:first-child, input, :empty) { margin-top: .7rem }
+.share-option button { min-height: 3rem }
+.invite-code { font: 650 1.4rem/1.4 ui-monospace, monospace; letter-spacing: .1em; text-transform: uppercase }
+.invite-code:is(:user-invalid, [aria-invalid=true]) { border-color: var(--bad) }
+.invite:has([aria-invalid=true]) #result { color: var(--bad); background: var(--paper); border: 1px solid }
+#code-hint { margin-block: 0 .5rem }
+.invite .primary { min-height: 3.6rem; font-size: 1.12rem; margin-top: 1rem }
 .invite .muted { margin-top: .5rem }
 [role=status]:not(:empty):not(.refresh) { padding: .8rem; background: var(--tint); border-radius: .65rem }
 summary { cursor: pointer; padding-block: .4rem; color: var(--accent); font-weight: 620 }

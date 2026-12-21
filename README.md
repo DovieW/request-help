@@ -8,9 +8,14 @@ unsigned. There is no unattended agent service or automatic unsigned updater.
 ## One-time help
 
 1. In the private inbox, enter a computer name and choose **Create invitation**.
-   Share the link directly with the person expecting help. It expires in 30 minutes.
+   If they have your message on a phone, choose **Copy address and code**.
+   They type the displayed address ending in `/invite` into the PC's browser
+   and enter the eight characters. No account or camera is needed. If they
+   can open your message on the PC, **Copy invitation link** skips code entry.
+   Share either option privately. Both expire in 30 minutes.
 2. They select **Download for Windows** and open **Request-Help.exe**. The
-   download is specific to their invitation. There is no profile to import.
+   download is specific to their invitation. A code allows one download.
+   If it is interrupted, use the direct link or cancel and issue a new invitation.
    If Windows or a filter blocks the app, stop and contact Dovie.
 3. They choose **Start one-time help**. This consumes the invitation and starts
    an attended window of up to 30 minutes. In the inbox, wait for **Ready to
@@ -54,9 +59,11 @@ access. Remove the computer from the inbox if the server could not be reached.
 ## How it fits together
 
 - The public service serves the invitation, personalized download and device API.
-  The invitation secret is carried in a URL fragment and sent by POST. It is
-  also in the downloaded executable until the link is claimed or expires.
-  Keep both private. The service stores only hashes of invitations and device tokens.
+  A direct link carries a ticket in its URL fragment. The code goes only in
+  a POST body and is exchanged for a different random ticket in the download.
+  Starting help with either copy consumes both tickets together. Cancellation
+  and expiry apply to both. Keep codes, links and executables private.
+  The service stores only hashes of codes, tickets and device tokens.
 - The inbox and viewer are separate authenticated HTTPS sites on the private
   network. The viewer opens in a new tab. The server issues a scoped, expiring
   MeshCentral guest share for one device. An existing Access-protected

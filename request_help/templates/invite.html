@@ -7,12 +7,21 @@
     <p class="eyebrow">Private invitation</p>
     <h1>Get help from Dovie</h1>
     <p class="lead">You decide when Dovie can see and control your screen. You can stop at any time.</p>
-    <button class="primary wide" id="download" type="button" disabled>
-      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>
-      </svg>
-      Download for Windows
-    </button>
+    <form action="/api/invite/download" method="post" id="download-form">
+      <div id="code-field" hidden>
+        <label for="code">Invitation code</label>
+        <p class="muted" id="code-hint">Enter the 8 characters from Dovie. You can skip the dash.</p>
+        <input type="text" id="code" name="code" class="invite-code" required disabled
+               autocomplete="one-time-code" autocorrect="off" spellcheck="false" autocapitalize="none"
+               maxlength="32" aria-describedby="code-hint" aria-invalid="false">
+      </div>
+      <button class="primary wide" id="download" type="submit" disabled>
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>
+        </svg>
+        Download for Windows
+      </button>
+    </form>
     <p class="muted center">Windows 64-bit · Unsigned family app · No installation needed</p>
     <p role="status" id="result"></p>
     <noscript>Open this link in a browser with JavaScript enabled to download the app.</noscript>

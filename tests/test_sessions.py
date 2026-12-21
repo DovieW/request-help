@@ -8,11 +8,13 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from request_help.app import maintenance, make_app
-from request_help.invitations import BRIDGE_RIGHTS, MAGIC, Provisioner
+from request_help.invitations import BRIDGE_RIGHTS, MAGIC, Provisioner, personalize
 from request_help.mesh import Mesh, MeshError, MissingNode
 from request_help.sessions import SessionProblem, open_share
 from request_help.store import Store
@@ -124,6 +126,8 @@ class Invitations(unittest.TestCase):
         reply = self.post("invitations", label="Aunt's Windows PC")
         self.assertEqual(reply.status_code, 201)
         self.ticket = re.search(rb"/invite#([a-zA-Z0-9_-]{43})", reply.data).group(1).decode()
+        self.code = re.search(rb'id="code"[^>]+value="([A-Z2-9]{4}-[A-Z2-9]{4})"', reply.data)[1].decode()
+        self.assertIn(b"support.example.test/invite</strong>", reply.data)
         with self.store.transaction() as db:
             self.device = db.execute("SELECT id FROM devices ORDER BY rowid DESC").fetchone()[0]
         self.action = lambda verb: self.post("devices/" + self.device + "/" + verb)
@@ -142,6 +146,146 @@ class Invitations(unittest.TestCase):
         return self.public.post(
             "/api/invite/download", base_url=self.public_url, json={"ticket": self.ticket}
         )
+
+    def enter_code(self, code, ip="127.0.0.1"):
+        return self.public.application.test_client().post(
+            "/api/invite/download",
+            base_url=self.public_url,
+            headers={"CF-Connecting-IP": ip},
+            json={"code": code},
+        )
+
+    def code_ticket(self):
+        response = self.enter_code(self.code.lower().replace("-", " "))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(hashlib.sha256(response.data).hexdigest(), response.headers["X-Content-SHA256"])
+        ticket = response.data.removesuffix(MAGIC)[:-32][-43:].decode()
+        self.assertNotEqual(ticket, self.ticket)
+        self.assertEqual(response.data, personalize(self.release / "request-help.exe", ticket))
+        return ticket
+
+    def test_code_and_link_share_one_attended_claim(self):
+        self.invite()
+        page = self.public.get("/invite", base_url=self.public_url)
+        self.assertIn(b'for="code"', page.data)
+        inbox = self.owner.get("/inbox", base_url=self.private_url, headers=self.headers)
+        for secret in (self.ticket, self.code, self.code.replace("-", "")):
+            self.assertNotIn(secret.encode(), page.data + inbox.data + self.store.path.read_bytes())
+        ticket = self.code_ticket()
+        self.assertNotIn(ticket.encode(), self.store.path.read_bytes())
+        self.assertEqual(self.enter_code(self.code).status_code, 410)
+        self.assertEqual(self.download().status_code, 200)
+        self.assertEqual(self.action("open").status_code, 409)
+        self.assertEqual(self.api("claim", ticket=self.code, attended=True).status_code, 410)
+        self.assertEqual(self.api("claim", ticket=ticket, attended=False).status_code, 400)
+        self.assertEqual(self.api("enroll", setup=ticket).status_code, 401)
+        response = self.api("claim", ticket=ticket, attended=True)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json["device"], self.device)
+        self.assertEqual(response.json["grant"]["mode"], "attended")
+        self.assertEqual(self.download().status_code, 410)
+        self.assertEqual(self.api("claim", ticket=self.ticket, attended=True).status_code, 410)
+        self.assertEqual(self.api("claim", ticket=ticket, attended=True).status_code, 410)
+        with self.store.transaction() as db:
+            self.assertFalse(db.execute("SELECT 1 FROM invite_codes").fetchone())
+            self.assertEqual(db.execute("SELECT files FROM grants").fetchone()[0], "off")
+
+    def test_link_claim_also_retires_code_and_downloaded_copy(self):
+        self.invite()
+        self.assertEqual(self.api("claim", ticket=self.ticket, attended=True).status_code, 201)
+        self.assertEqual(self.enter_code(self.code).status_code, 410)
+        self.invite()
+        ticket = self.code_ticket()
+        self.assertEqual(self.api("claim", ticket=self.ticket, attended=True).status_code, 201)
+        self.assertEqual(self.api("claim", ticket=ticket, attended=True).status_code, 410)
+
+    def test_code_and_download_expire_or_cancel_together(self):
+        for cancel in (True, False):
+            self.invite()
+            self.now += 1799
+            ticket = self.code_ticket()
+            if cancel:
+                self.assertEqual(self.action("disable").status_code, 303)
+            else:
+                self.now += 1
+            self.assertEqual(self.api("claim", ticket=ticket, attended=True).status_code, 410)
+            self.assertEqual(self.download().status_code, 410)
+            self.invite()
+            if cancel:
+                self.action("disable")
+            else:
+                self.now += 1800
+            self.assertEqual(self.enter_code(self.code).status_code, 410)
+        maintenance(self.app)
+        with self.store.transaction() as db:
+            self.assertFalse(db.execute("SELECT 1 FROM invite_codes").fetchone())
+
+    def test_code_collisions_retry_without_changing_first_invitation(self):
+        with patch("request_help.invitations.secrets.choice", side_effect="A" * 16 + "B" * 8):
+            self.invite()
+            first = self.code
+            self.invite()
+        self.assertEqual(first, "AAAA-AAAA")
+        self.assertEqual(self.code, "BBBB-BBBB")
+        self.assertEqual(self.enter_code(first).status_code, 200)
+        self.assertEqual(self.enter_code(self.code).status_code, 200)
+
+    def test_failed_package_does_not_spend_code(self):
+        self.invite()
+        path = self.release / "request-help.exe"
+        original = path.read_bytes()
+        path.write_bytes(b"MZchanged")
+        self.assertEqual(self.enter_code(self.code).status_code, 503)
+        path.write_bytes(original)
+        self.code_ticket()
+
+    def test_code_rechecks_after_build_and_allows_only_one_exchange(self):
+        self.invite()
+        ready = threading.Barrier(2, timeout=5)
+
+        def build(path, ticket):
+            ready.wait()
+            return personalize(path, ticket)
+
+        with patch("request_help.app.personalize", build), ThreadPoolExecutor(2) as pool:
+            responses = list(pool.map(self.enter_code, [self.code, self.code]))
+        self.assertEqual(sorted(r.status_code for r in responses), [200, 410])
+        self.invite()
+
+        def cancel(path, ticket):
+            self.action("disable")
+            return personalize(path, ticket)
+
+        with patch("request_help.app.personalize", cancel):
+            self.assertEqual(self.enter_code(self.code).status_code, 410)
+
+    def test_invalid_codes_are_uniform_and_throttled_separately(self):
+        self.invite()
+        mixed = self.public.post(
+            "/api/invite/download", base_url=self.public_url, json={"code": self.code, "ticket": self.ticket}
+        )
+        self.assertEqual(mixed.status_code, 400)
+        wrong = ("A" if self.code[0] != "A" else "B") + self.code[1:]
+        for bad in (wrong, [], None, "ABC", "ß234567"):
+            result = self.enter_code(bad, "192.0.2.1")
+            self.assertEqual(result.status_code, 410)
+            self.assertEqual(result.json, {"error": "Check the code or ask Dovie for a new invitation."})
+        self.assertEqual(self.enter_code(self.code, "192.0.2.1").status_code, 429)
+        for index in range(54):
+            self.assertEqual(self.enter_code(wrong, f"198.51.100.{index}").status_code, 410)
+        self.assertEqual(self.enter_code(self.code).status_code, 429)
+        self.assertEqual(self.download().status_code, 200)
+        self.now += 60
+        self.assertEqual(self.enter_code(self.code, "192.0.2.1").status_code, 200)
+
+    def test_preexisting_link_survives_code_table_migration(self):
+        self.invite()
+        with self.store.transaction() as db:
+            db.execute("DROP TABLE invite_codes")
+        Store(self.store.path)
+        self.assertEqual(self.download().status_code, 200)
+        self.assertEqual(self.api("claim", ticket=self.ticket, attended=True).status_code, 201)
 
     def test_download_is_inert_until_explicit_consent(self):
         self.invite()
